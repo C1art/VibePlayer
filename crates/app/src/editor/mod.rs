@@ -131,6 +131,9 @@ impl Editor {
                     editor.audio.set(stream, track_edit(&track));
                 }
             }
+            if session.merge_audio {
+                editor.audio.output = media::TrackOutput::Merged;
+            }
         }
         Some(editor)
     }
@@ -271,6 +274,7 @@ impl Editor {
                     remove: edit.is_removed(),
                 })
                 .collect(),
+            merge_audio: self.audio.output == media::TrackOutput::Merged,
             saved_at: now,
         }
     }

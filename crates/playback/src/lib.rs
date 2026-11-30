@@ -9,7 +9,6 @@ mod clock;
 mod error;
 mod frame_queue;
 mod messages;
-mod mixer;
 mod player;
 mod reader;
 mod subtitle_list;

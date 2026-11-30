@@ -9,6 +9,7 @@ use media::{
 
 use crate::ExportError;
 use crate::lead_in::{self, SubtitleOutput};
+use crate::merge::MergedAudio;
 use crate::smart::SmartHead;
 
 const DEFAULT_AUDIO_BIT_RATE: u64 = 192_000;
@@ -22,6 +23,11 @@ enum Output {
         output_timebase: Timebase,
     },
     Encode(Box<Reencode>),
+    /// One of the audio tracks mixed into the merged track.
+    Merged {
+        slot: usize,
+        input_timebase: Timebase,
+    },
     /// Cover art: one packet with no place on the timeline, kept whatever the cut.
     Picture {
         index: StreamIndex,
@@ -60,6 +66,8 @@ pub(crate) fn remux(
     let mut muxer = Muxer::create(temp)?;
     let mut outputs: Vec<Option<Output>> = Vec::new();
     let mut reencoded_audio = false;
+    let merged_inputs = MergedAudio::inputs(&info, audio);
+    let mut merged: Option<MergedAudio> = None;
     for stream in &info.streams {
         let Some(input_timebase) = stream.timebase else {
             outputs.push(None);
@@ -68,6 +76,25 @@ pub(crate) fn remux(
         let edit = audio.get(stream.index);
         let output = if stream.kind == StreamKind::Audio && edit.is_removed() {
             None
+        } else if merged_inputs.contains(&stream.index) {
+            reencoded_audio = true;
+            // The merged track takes the place of the first of the tracks it mixes.
+            let mix = match &mut merged {
+                Some(mix) => mix,
+                None => merged.insert(MergedAudio::new(
+                    &demuxer,
+                    &mut muxer,
+                    &info,
+                    merged_inputs.clone(),
+                    audio,
+                    plan,
+                    DEFAULT_AUDIO_BIT_RATE,
+                )?),
+            };
+            mix.slot(stream.index).map(|slot| Output::Merged {
+                slot,
+                input_timebase,
+            })
         } else if stream.kind == StreamKind::Audio && edit.reencodes() {
             reencoded_audio = true;
             let params = demuxer.stream_params(stream.index)?;
@@ -120,7 +147,7 @@ pub(crate) fn remux(
                 output_timebase,
                 ..
             } => *output_timebase = muxer.timebase(*index).unwrap_or(*output_timebase),
-            Output::Picture { .. } => {}
+            Output::Picture { .. } | Output::Merged { .. } => {}
             Output::Encode(reencode) => {
                 reencode.output_timebase = muxer
                     .timebase(reencode.index)
@@ -128,13 +155,17 @@ pub(crate) fn remux(
             }
         }
     }
+    if let Some(mix) = &mut merged {
+        mix.output_timebase = muxer.timebase(mix.index).unwrap_or(mix.output_timebase);
+    }
     let mapped: Vec<StreamIndex> = outputs
         .iter()
         .enumerate()
         .filter(|(_, output)| output.is_some())
         .map(|(index, _)| StreamIndex(index))
         .collect();
-    let streams = mapped.len();
+    // The merged tracks become one.
+    let streams = mapped.len() + 1 - merged_inputs.len().max(1);
     demuxer.select_streams(&mapped);
     let mut head = match plan.reencode {
         Some(reencoded) => Some(SmartHead::new(&demuxer, plan, reencoded.until)?),
@@ -266,10 +297,24 @@ pub(crate) fn remux(
                 if plan.is_past_end(pts, timebase) {
                     finished[input_index.0] = true;
                 }
-                let (start, end) = plan.range_in(timebase);
-                let slack = AUDIO_DECODE_SLACK.rescale(Timebase::MICROS, timebase);
-                if pts >= start - slack && pts < end + slack {
+                if near_cut(plan, pts, timebase) {
                     reencode.feed(Some(&packet), plan, &mut muxer)?;
+                }
+            }
+            Output::Merged {
+                slot,
+                input_timebase,
+            } => {
+                let Some(pts) = packet.pts() else {
+                    continue;
+                };
+                if plan.is_past_end(pts, *input_timebase) {
+                    finished[input_index.0] = true;
+                }
+                if near_cut(plan, pts, *input_timebase)
+                    && let Some(mix) = &mut merged
+                {
+                    mix.feed(*slot, &packet, plan, &mut muxer)?;
                 }
             }
         }
@@ -293,6 +338,9 @@ pub(crate) fn remux(
             reencode.feed(None, plan, &mut muxer)?;
             reencode.drain_encoder(&mut muxer, true)?;
         }
+    }
+    if let Some(mix) = &mut merged {
+        mix.finish(plan, &mut muxer)?;
     }
     // Stopping here keeps a cancel from being outlasted by the trailer and verification.
     if cancel.load(Ordering::Relaxed) {
@@ -332,6 +380,14 @@ pub(crate) fn restamp(
 
 fn is_attached_picture(stream: &StreamInfo) -> bool {
     matches!(&stream.details, StreamDetails::Video(video) if video.attached_picture)
+}
+
+/// Whether audio at `pts` is close enough to the cut to be decoded; samples are then trimmed
+/// to the exact range.
+fn near_cut(plan: &CutPlan, pts: Ticks, timebase: Timebase) -> bool {
+    let (start, end) = plan.range_in(timebase);
+    let slack = AUDIO_DECODE_SLACK.rescale(Timebase::MICROS, timebase);
+    pts >= start - slack && pts < end + slack
 }
 
 fn fraction_done(plan: &CutPlan, pts: Ticks) -> Option<f32> {

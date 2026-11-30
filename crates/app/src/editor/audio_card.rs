@@ -71,18 +71,33 @@ pub fn show(
         AudioSelection::Track(_) if several => "Remove this track",
         _ => "Remove audio",
     };
-    if widgets::toggle(ui, &mut removed, label)
-        .on_hover_text("Leave it out of the export; the preview plays without it")
-        .changed()
-    {
-        let keep = if removed {
-            TrackKeep::Remove
-        } else {
-            TrackKeep::Keep
-        };
-        editor.edit_audio(|edit| edit.keep = keep);
-        actions.push(EditorAction::AudioChanged);
-    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 24.0;
+        if widgets::toggle(ui, &mut removed, label)
+            .on_hover_text("Leave it out of the export; the preview plays without it")
+            .changed()
+        {
+            let keep = if removed {
+                TrackKeep::Remove
+            } else {
+                TrackKeep::Keep
+            };
+            editor.edit_audio(|edit| edit.keep = keep);
+            actions.push(EditorAction::AudioChanged);
+        }
+        if several {
+            let mut merge = editor.merges_tracks();
+            if widgets::toggle(ui, &mut merge, "Merge into one track")
+                .on_hover_text(
+                    "Export the kept tracks mixed into a single audio track, re-encoded; \
+                     off keeps them as separate tracks",
+                )
+                .changed()
+            {
+                editor.set_merge_tracks(merge);
+            }
+        }
+    });
     ui.add_enabled_ui(!removed, |ui| {
         if removed {
             ui.set_opacity(0.35);
@@ -139,7 +154,9 @@ fn track_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Editor
 /// What the export does with the audio in view.
 fn note(editor: &Editor) -> (&'static str, egui::Color32) {
     let edit = editor.shown_edit();
-    if editor.viewed_edits_differ() {
+    if editor.merges_tracks() && editor.audio_view() == AudioSelection::All {
+        ("Mixed into one track", theme::smart())
+    } else if editor.viewed_edits_differ() {
         ("Tracks set separately", theme::TEXT_DIM)
     } else if edit.is_removed() {
         ("Removed from the clip", theme::keyframe())

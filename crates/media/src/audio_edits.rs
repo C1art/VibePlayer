@@ -32,30 +32,41 @@ impl TrackEdit {
     }
 }
 
-/// Edits by track; a track without one is left as it is.
+/// Whether the kept audio tracks stay apart in the export or are mixed into one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TrackOutput {
+    #[default]
+    Separate,
+    Merged,
+}
+
+/// Edits by track, and how the tracks come out; a track without an edit is left as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AudioEdits(BTreeMap<StreamIndex, TrackEdit>);
+pub struct AudioEdits {
+    tracks: BTreeMap<StreamIndex, TrackEdit>,
+    pub output: TrackOutput,
+}
 
 impl AudioEdits {
     pub fn get(&self, stream: StreamIndex) -> TrackEdit {
-        self.0.get(&stream).copied().unwrap_or_default()
+        self.tracks.get(&stream).copied().unwrap_or_default()
     }
 
     pub fn set(&mut self, stream: StreamIndex, edit: TrackEdit) {
         if edit == TrackEdit::default() {
-            self.0.remove(&stream);
+            self.tracks.remove(&stream);
         } else {
-            self.0.insert(stream, edit);
+            self.tracks.insert(stream, edit);
         }
     }
 
-    /// No track is changed.
+    /// Nothing is changed: every track is copied as it is.
     pub fn is_none(&self) -> bool {
-        self.0.is_empty()
+        self.tracks.is_empty() && self.output == TrackOutput::Separate
     }
 
     /// The changed tracks and their edits.
     pub fn iter(&self) -> impl Iterator<Item = (StreamIndex, TrackEdit)> + '_ {
-        self.0.iter().map(|(stream, edit)| (*stream, *edit))
+        self.tracks.iter().map(|(stream, edit)| (*stream, *edit))
     }
 }
