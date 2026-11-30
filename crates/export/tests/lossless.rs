@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use cut::StreamIndex;
 use cut::{Ticks, TrimRequest};
 use export::{ExportError, ExportRequest};
-use media::{AudioEdits, Decibels, Demuxer, Packet, StreamKind, TrackEdit, TrackKeep};
+use media::{AudioEdits, Decibels, Demuxer, Packet, StreamKind, TrackEdit, TrackKeep, TrackOutput};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -276,6 +276,51 @@ fn payloads(path: &Path, stream: StreamIndex) -> Vec<Vec<u8>> {
 
 #[test]
 #[ignore]
+fn merged_tracks_become_one_track_holding_both() {
+    let source = fixture("multi_audio.mkv");
+    let out = output("merged.mkv");
+    let plan = plan(&source, 0.5, 3.0);
+    let mut changes = AudioEdits::default();
+    changes.output = TrackOutput::Merged;
+    let result = export(&source, &out, plan, changes).unwrap();
+    assert!(result.reencoded_audio);
+    let info = media::probe(&out).unwrap();
+    let audio: Vec<_> = info.streams_of(StreamKind::Audio).collect();
+    assert_eq!(audio.len(), 1);
+    assert_eq!(audio[0].language.as_deref(), Some("eng"));
+    let expected = video_payloads(&source, |p| plan.keeps_primary(p.pts().unwrap(), p.dts()));
+    assert_eq!(video_payloads(&out, |_| true), expected);
+    let samples = decoded_audio(&out, audio[0].index);
+    // The cut starts on the keyframe at 0, so it runs three seconds, as copied audio would.
+    assert!(
+        (143_000..146_000).contains(&samples.len()),
+        "{}",
+        samples.len()
+    );
+    // The English track is a 440 Hz tone and the German one 880 Hz: the mix holds both.
+    let middle = &samples[24_000..72_000];
+    let (low, high) = (tone_power(middle, 440.0), tone_power(middle, 880.0));
+    let between = tone_power(middle, 660.0);
+    assert!(
+        low > between * 100.0 && high > between * 100.0,
+        "{low} {high} {between}"
+    );
+}
+
+/// The power of one frequency in mono samples at 48 kHz (Goertzel).
+fn tone_power(samples: &[f32], frequency: f64) -> f64 {
+    let coefficient = 2.0 * (2.0 * std::f64::consts::PI * frequency / 48_000.0).cos();
+    let (mut previous, mut before) = (0.0, 0.0);
+    for &sample in samples {
+        let current = f64::from(sample) + coefficient * previous - before;
+        before = previous;
+        previous = current;
+    }
+    previous * previous + before * before - coefficient * previous * before
+}
+
+#[test]
+#[ignore]
 fn reencoded_audio_is_cut_to_the_sample() {
     let source = fixture("h264_bframes.mp4");
     let out = output("trimmed_audio.mp4");
@@ -306,6 +351,11 @@ fn reencoded_audio_in_matroska_keeps_its_length() {
 }
 
 fn decoded_audio_samples(path: &Path, stream: StreamIndex) -> u64 {
+    decoded_audio(path, stream).len() as u64
+}
+
+/// One audio stream decoded to mono at 48 kHz.
+fn decoded_audio(path: &Path, stream: StreamIndex) -> Vec<f32> {
     let mut demuxer = Demuxer::open(path).unwrap();
     demuxer.select_streams(&[stream]);
     let target = media::AudioTarget {
@@ -318,12 +368,12 @@ fn decoded_audio_samples(path: &Path, stream: StreamIndex) -> u64 {
     let mut decoder =
         media::AudioDecoder::new(params, target, media::AudioEffects::default()).unwrap();
     let mut packet = Packet::new().unwrap();
-    let mut samples = 0;
+    let mut samples = Vec::new();
     loop {
         let more = demuxer.read(&mut packet).unwrap();
         decoder.send(more.then_some(&packet)).unwrap();
         while let Some(frame) = decoder.receive().unwrap() {
-            samples += frame.samples().len() as u64;
+            samples.extend_from_slice(frame.samples());
         }
         if !more {
             return samples;

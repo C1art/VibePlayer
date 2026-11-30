@@ -55,6 +55,9 @@ pub struct CutSession {
     /// The edited audio tracks; tracks not listed are left as they are.
     #[serde(default)]
     pub tracks: Vec<TrackSession>,
+    /// The kept audio tracks are mixed into one on export.
+    #[serde(default)]
+    pub merge_audio: bool,
     pub saved_at: u64,
 }
 

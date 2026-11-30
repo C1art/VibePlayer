@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
+use crate::Speed;
 use cut::{SampleRate, Ticks};
-use media::Speed;
 
 /// Frames mixed and handed out at most per call.
 const MAX_CHUNK_FRAMES: usize = 4096;
@@ -26,16 +26,16 @@ struct Track {
     weight: f32,
 }
 
-/// Mixed audio ready for the device.
+/// MixedAudio audio ready for the device.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Mixed {
+pub struct MixedAudio {
     /// Media time of the first frame, in microseconds.
     pub pts: Ticks,
     /// Interleaved samples.
     pub samples: Vec<f32>,
 }
 
-pub(crate) struct Mixer {
+pub struct AudioMixer {
     channels: usize,
     rate: i64,
     tracks: Vec<Track>,
@@ -44,9 +44,9 @@ pub(crate) struct Mixer {
     cursor: i64,
 }
 
-impl Mixer {
-    pub fn new(channels: u16, rate: SampleRate, tracks: usize) -> Mixer {
-        let mut mixer = Mixer {
+impl AudioMixer {
+    pub fn new(channels: u16, rate: SampleRate, tracks: usize) -> AudioMixer {
+        let mut mixer = AudioMixer {
             channels: usize::from(channels.max(1)),
             rate: i64::from(rate.0.max(1)),
             tracks: Vec::new(),
@@ -131,7 +131,7 @@ impl Mixer {
     /// Mixes and hands out what every track has reached, up to a chunk at a time. A track
     /// holds the others back by at most `lag_limit`; past that, its missing part plays as
     /// silence.
-    pub fn pop(&mut self, lag_limit: Ticks) -> Option<Mixed> {
+    pub fn pop(&mut self, lag_limit: Ticks) -> Option<MixedAudio> {
         let base = self.base?;
         let channels = self.channels;
         let ends: Vec<(i64, bool)> = self
@@ -183,7 +183,7 @@ impl Mixer {
         }
         let pts = self.pts_at(base, self.cursor);
         self.cursor += frames as i64;
-        Some(Mixed {
+        Some(MixedAudio {
             pts,
             samples: mixed,
         })
@@ -240,15 +240,15 @@ mod tests {
     const LAG: Ticks = Ticks(1_000_000);
 
     /// Mono at 1 kHz, so one frame is a millisecond.
-    fn mixer(tracks: usize) -> Mixer {
-        Mixer::new(1, SampleRate(1000), tracks)
+    fn mixer(tracks: usize) -> AudioMixer {
+        AudioMixer::new(1, SampleRate(1000), tracks)
     }
 
     fn millis(ms: i64) -> Ticks {
         Ticks(ms * 1000)
     }
 
-    fn drain(mixer: &mut Mixer) -> Vec<f32> {
+    fn drain(mixer: &mut AudioMixer) -> Vec<f32> {
         let mut out = Vec::new();
         while let Some(mixed) = mixer.pop(LAG) {
             out.extend(mixed.samples);

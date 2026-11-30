@@ -4,6 +4,7 @@
 mod error;
 mod job;
 mod lead_in;
+mod merge;
 mod nal;
 mod naming;
 mod remux;

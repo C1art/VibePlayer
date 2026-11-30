@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 use audio::{AudioControl, AudioOutput, Volume};
 use crossbeam::channel::{Receiver, Sender};
 use cut::{SampleRate, StreamIndex, Ticks, Timebase};
-use media::{AudioDecoder, AudioEdits, AudioEffects, AudioTarget, Packet, StreamParams};
+use media::{
+    AudioDecoder, AudioEdits, AudioEffects, AudioMixer, AudioTarget, Packet, StreamParams,
+};
 
 use crate::messages::{Event, PacketMessage, Shared};
-use crate::mixer::Mixer;
 use crate::{AnchorPair, AudioAnchor, Generation};
 
 /// How far ahead of the device we decode. Short, so EQ and speed changes are heard quickly.
@@ -59,7 +60,7 @@ struct Track {
 struct Worker {
     target: AudioTarget,
     tracks: Vec<Track>,
-    mixer: Mixer,
+    mixer: AudioMixer,
     edits: AudioEdits,
     edits_version: u64,
     sink: Sink,
@@ -99,7 +100,7 @@ fn run(setup: Setup) {
     let mut worker = Worker {
         target: AudioTarget::playback(format.sample_rate.0, format.channels),
         tracks: Vec::new(),
-        mixer: Mixer::new(format.channels, format.sample_rate, 0),
+        mixer: AudioMixer::new(format.channels, format.sample_rate, 0),
         edits: AudioEdits::default(),
         edits_version: 0,
         events: setup.events.clone(),
@@ -233,7 +234,7 @@ impl Worker {
         self.sink.control = control;
         self.sink.shared.audio_anchor.store(None);
         self.target = AudioTarget::playback(format.sample_rate.0, format.channels);
-        self.mixer = Mixer::new(format.channels, format.sample_rate, self.tracks.len());
+        self.mixer = AudioMixer::new(format.channels, format.sample_rate, self.tracks.len());
         self.rebuild_decoders();
     }
 

@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 use cut::Ticks;
 use ffmpeg_sys_next as sys;
 
-use super::{check, optional_ts, pixel_format};
+use super::{c_string, check, optional_ts, pixel_format};
 use crate::MediaError;
 use crate::color::ColorInfo;
 
@@ -49,6 +49,44 @@ impl Frame {
         NonNull::new(ptr)
             .map(|ptr| Frame { ptr })
             .ok_or(MediaError::OutOfMemory)
+    }
+
+    /// Packed `f32` audio holding a copy of `samples`, interleaved for `layout` (an FFmpeg
+    /// channel layout such as `stereo`), stamped `pts` in the timebase `1/rate`.
+    pub fn audio_f32(
+        samples: &[f32],
+        rate: u32,
+        layout: &str,
+        pts: Ticks,
+    ) -> Result<Frame, MediaError> {
+        let frame = Frame::new()?;
+        let layout = c_string(layout)?;
+        let raw = frame.ptr.as_ptr();
+        // SAFETY: the frame is freshly allocated and only reached through `raw` here; the
+        // layout string is NUL-terminated. Format, rate, layout and sample count are set before
+        // av_frame_get_buffer, which then allocates data[0] for `count * channels` packed f32
+        // values, all of which are written.
+        unsafe {
+            check(
+                sys::av_channel_layout_from_string(&mut (*raw).ch_layout, layout.as_ptr()),
+                "av_channel_layout_from_string",
+            )?;
+            let channels = usize::try_from((*raw).ch_layout.nb_channels)
+                .unwrap_or(0)
+                .max(1);
+            let count = samples.len() / channels;
+            (*raw).format = sys::AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int;
+            (*raw).sample_rate = c_int::try_from(rate).unwrap_or(c_int::MAX);
+            (*raw).nb_samples = c_int::try_from(count).unwrap_or(c_int::MAX);
+            (*raw).pts = pts.0;
+            check(sys::av_frame_get_buffer(raw, 0), "av_frame_get_buffer")?;
+            std::ptr::copy_nonoverlapping(
+                samples.as_ptr(),
+                (*raw).data[0].cast::<f32>(),
+                count * channels,
+            );
+        }
+        Ok(frame)
     }
 
     pub(super) fn as_ptr(&self) -> *const sys::AVFrame {

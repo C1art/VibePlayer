@@ -67,6 +67,20 @@ impl Editor {
         self.waveform_view_stale = true;
     }
 
+    pub fn merges_tracks(&self) -> bool {
+        self.audio.output == media::TrackOutput::Merged
+    }
+
+    /// Mixes the kept tracks into one on export, or keeps them apart.
+    pub fn set_merge_tracks(&mut self, merge: bool) {
+        self.audio.output = if merge {
+            media::TrackOutput::Merged
+        } else {
+            media::TrackOutput::Separate
+        };
+        self.result = None;
+    }
+
     /// Lets the player be heard as the export will be: the viewed tracks, with their edits.
     pub fn preview_audio(&self, player: &mut playback::Player) {
         player.set_audio_edits(self.audio.clone());
@@ -122,7 +136,7 @@ pub(super) fn describe_audio(edits: &AudioEdits) -> String {
     if edits.is_none() {
         return "copied".into();
     }
-    edits
+    let tracks = edits
         .iter()
         .map(|(stream, edit)| {
             let what = if edit.is_removed() {
@@ -135,5 +149,10 @@ pub(super) fn describe_audio(edits: &AudioEdits) -> String {
             format!("#{} {what}", stream.0)
         })
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    match edits.output {
+        media::TrackOutput::Merged if tracks.is_empty() => "merged into one track".into(),
+        media::TrackOutput::Merged => format!("merged into one track; {tracks}"),
+        media::TrackOutput::Separate => tracks,
+    }
 }

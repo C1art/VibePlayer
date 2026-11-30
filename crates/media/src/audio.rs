@@ -170,6 +170,10 @@ pub struct AudioFrame {
 }
 
 impl AudioFrame {
+    pub(crate) fn from_frame(frame: Frame, pts: Option<Ticks>) -> AudioFrame {
+        AudioFrame { frame, pts }
+    }
+
     /// Interleaved samples; empty unless the target format is `flt`.
     pub fn samples(&self) -> &[f32] {
         self.frame.interleaved_f32()
