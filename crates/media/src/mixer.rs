@@ -96,23 +96,29 @@ impl AudioMixer {
         let Some(buffer) = self.tracks.get_mut(track) else {
             return;
         };
+        // Where this track's samples so far end, whether or not they were handed out yet.
         let end = buffer.start + (buffer.samples.len() / channels) as i64;
         let mut samples = samples;
-        let mut position = position;
-        if !buffer.seen || buffer.samples.is_empty() && position > end + tolerance {
+        let position = if !buffer.seen {
             buffer.seen = true;
-            buffer.samples.clear();
-            buffer.start = position.max(cursor);
+            position
         } else if position > end + tolerance {
             // A gap in this track: silence until its next samples.
-            let gap = (position - end) as usize * channels;
-            buffer.samples.extend(std::iter::repeat_n(0.0, gap));
+            if !buffer.samples.is_empty() {
+                let gap = (position - end) as usize * channels;
+                buffer.samples.extend(std::iter::repeat_n(0.0, gap));
+            }
+            position
         } else if position < end - tolerance {
-            // Overlaps what is already buffered; keep the earlier samples.
+            // Overlaps what came before; keep the earlier samples.
             let overlap = ((end - position) as usize * channels).min(samples.len());
             samples = &samples[overlap..];
-            position = end;
-        }
+            end
+        } else {
+            // Timestamps are often rounded (to milliseconds, by some muxers) while the samples
+            // run on without a break: play them back to back, never dropping or adding any.
+            end
+        };
         // Samples from before the cursor were already handed out (as silence, for this track).
         let late = ((cursor - position).max(0) as usize * channels).min(samples.len());
         if buffer.samples.is_empty() {
@@ -307,6 +313,21 @@ mod tests {
         let out = drain(&mut mixer);
         assert_eq!(out.len(), 500);
         assert!(out.iter().all(|&s| s == 0.25));
+    }
+
+    #[test]
+    fn timestamps_a_little_off_still_play_back_to_back() {
+        // Muxers that round audio timestamps to milliseconds stamp 1024-sample AAC frames
+        // 21, 21 and 22 ms apart; the samples themselves run on without gaps or overlaps.
+        let mut mixer = mixer(1);
+        mixer.push(0, millis(0), &[0.25; 10], Speed::NORMAL);
+        let mut out = drain(&mut mixer);
+        mixer.push(0, millis(9), &[0.25; 10], Speed::NORMAL);
+        out.extend(drain(&mut mixer));
+        mixer.push(0, millis(21), &[0.25; 10], Speed::NORMAL);
+        mixer.finish();
+        out.extend(drain(&mut mixer));
+        assert_eq!(out, vec![0.25; 30]);
     }
 
     #[test]
