@@ -41,7 +41,9 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+; Offered on the first install only. Setup remembers tasks between runs, so otherwise every
+; update (silent, from the app) would put back a desktop shortcut the user had deleted.
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; Check: not IsUpgrade
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -86,3 +88,13 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes";
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 ; In-app updates run silently after VibePlayer has closed itself; start it again afterwards.
 Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: WizardSilent
+
+[Code]
+// VibePlayer is already installed, for this user or for all users: this run is an update.
+function IsUpgrade(): Boolean;
+var
+  Key: String;
+begin
+  Key := ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1');
+  Result := RegKeyExists(HKCU, Key) or RegKeyExists(HKLM, Key);
+end;
