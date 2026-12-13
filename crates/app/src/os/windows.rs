@@ -18,8 +18,8 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog,
+    IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GetWindowTextLengthW, IsWindowVisible,
@@ -104,9 +104,14 @@ pub fn open_file_dialog() -> Option<Receiver<Option<PathBuf>>> {
     })
 }
 
-pub fn save_file_dialog(suggested: &Path) -> Option<Receiver<Option<PathBuf>>> {
+pub fn save_file_dialog(
+    suggested: &Path,
+    fallback_folder: &Path,
+) -> Option<Receiver<Option<PathBuf>>> {
     let suggested = suggested.to_path_buf();
+    let fallback_folder = fallback_folder.to_path_buf();
     spawn_dialog(move |owner| {
+        let suggested = super::in_existing_folder(&suggested, &fallback_folder);
         let suggested = export::unique_path(&suggested, Path::exists);
         let name = HSTRING::from(suggested.file_name()?.to_string_lossy().as_ref());
         let extension = suggested
@@ -130,6 +135,29 @@ pub fn save_file_dialog(suggested: &Path) -> Option<Receiver<Option<PathBuf>>> {
             dialog.SetFileName(&name).ok()?;
             dialog.SetTitle(w!("Export trimmed video")).ok()?;
             if let Some(folder) = suggested.parent() {
+                let folder = HSTRING::from(folder.as_os_str());
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&folder, None) {
+                    let _ = dialog.SetFolder(&item);
+                }
+            }
+            show(&dialog.cast_dialog()?, owner)
+        }
+    })
+}
+
+pub fn folder_dialog(current: Option<&Path>) -> Option<Receiver<Option<PathBuf>>> {
+    let current = current.map(Path::to_path_buf);
+    spawn_dialog(move |owner| {
+        // SAFETY: COM is initialized on this thread; the dialog lives within this closure.
+        unsafe {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog
+                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                .ok()?;
+            dialog.SetTitle(w!("Folder for exported clips")).ok()?;
+            if let Some(folder) = current.filter(|folder| folder.is_dir()) {
                 let folder = HSTRING::from(folder.as_os_str());
                 if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&folder, None) {
                     let _ = dialog.SetFolder(&item);

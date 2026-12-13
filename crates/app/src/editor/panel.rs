@@ -33,6 +33,7 @@ fn extra_slider_rows(width: f32) -> usize {
 pub enum EditorAction {
     Close,
     OpenFile,
+    ToggleSettings,
     TogglePlay,
     Seek(Ticks, SeekMode),
     StepBack,
@@ -213,6 +214,9 @@ fn transport(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Close, 30.0, "Back to the player (E)").clicked() {
                 actions.push(EditorAction::Close);
+            }
+            if icon_button(ui, Icon::Settings, 30.0, "Settings (Ctrl + ,)").clicked() {
+                actions.push(EditorAction::ToggleSettings);
             }
             if icon_button(ui, Icon::Folder, 30.0, "Open another file (Ctrl + O)").clicked() {
                 actions.push(EditorAction::OpenFile);

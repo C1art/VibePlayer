@@ -45,9 +45,13 @@ pub struct VibePlayerApp {
     pub(crate) last_activity: Instant,
     pub(crate) last_scrub: Option<Instant>,
     pending_scrub: Option<Action>,
+    /// Playback was paused for a playhead drag and resumes when it is let go.
+    resume_after_scrub: bool,
     pub(crate) scroll_accumulator: f32,
     pub(crate) subtitles: SubtitleOverlay,
     pub(crate) open_dialog: Option<PendingDialog>,
+    /// Choosing the folder exports go to, from the settings.
+    folder_dialog: Option<PendingDialog>,
     pub(crate) media_controls: MediaControls,
     taskbar: Taskbar,
     /// How decoded pictures can stay on the renderer's GPU, where supported.
@@ -96,9 +100,11 @@ impl VibePlayerApp {
             last_activity: Instant::now(),
             last_scrub: None,
             pending_scrub: None,
+            resume_after_scrub: false,
             scroll_accumulator: 0.0,
             subtitles: SubtitleOverlay::default(),
             open_dialog: None,
+            folder_dialog: None,
             media_controls: MediaControls::new(creation),
             taskbar: Taskbar::new(&creation.egui_ctx),
             gpu_sharing: creation
@@ -157,6 +163,7 @@ impl VibePlayerApp {
     /// Closes the current file, remembering where it stopped.
     pub(crate) fn close_file(&mut self) {
         self.close_editor();
+        self.resume_after_scrub = false;
         // The last picture may hold GPU textures shared with the decoder; let them go now.
         if let Some(render_state) = &self.render_state {
             video_view::clear(render_state);
@@ -269,6 +276,29 @@ impl VibePlayerApp {
 
     /// Lets through at most one scrub (keyframe seek) per interval. The latest one held back
     /// is sent once the interval is up, so the picture matches where the pointer stopped.
+    /// Dragging the playhead pauses playback, which would otherwise keep moving the picture
+    /// between the drag's seeks.
+    fn hold_playback_while_scrubbing(&mut self, actions: &[Action]) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if actions.iter().any(is_scrub) && session.player.is_playing() {
+            session.player.pause();
+            self.resume_after_scrub = true;
+        }
+    }
+
+    /// Plays on once the playhead is let go, after its final seek.
+    fn resume_after_scrubbing(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.resume_after_scrub || ctx.input(|input| input.pointer.any_down()) {
+            return;
+        }
+        self.resume_after_scrub = false;
+        if let Some(session) = &mut self.session {
+            session.player.play(now);
+        }
+    }
+
     fn handle_scrub_throttle(
         &mut self,
         ctx: &egui::Context,
@@ -348,6 +378,15 @@ impl eframe::App for VibePlayerApp {
                 actions.push(Action::Open(path));
             }
         }
+        if let Some(dialog) = &self.folder_dialog
+            && let Some(choice) = dialog.poll()
+        {
+            self.folder_dialog = None;
+            if let Some(folder) = choice {
+                self.settings.editor.export_folder = Some(folder);
+                self.save_settings();
+            }
+        }
         self.fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
         self.window.observe(&ctx);
         actions.extend(shortcuts::read(
@@ -393,6 +432,7 @@ impl eframe::App for VibePlayerApp {
                 &mut self.settings_open,
                 &mut self.settings,
                 &mut self.updates,
+                &mut self.folder_dialog,
             );
             if self.settings.theme != theme {
                 self.apply_theme(&ctx);
@@ -409,6 +449,9 @@ impl eframe::App for VibePlayerApp {
         }
         settings_changed |= self.updates.show(&ctx, &mut self.settings);
         if settings_changed {
+            if let Some(editor) = &mut self.editor {
+                editor.load_preferences(&self.settings.editor);
+            }
             self.save_settings();
         }
         if self.updates.is_busy() {
@@ -428,6 +471,7 @@ impl eframe::App for VibePlayerApp {
         if hide_cursor {
             ctx.set_cursor_icon(CursorIcon::None);
         }
+        self.hold_playback_while_scrubbing(&actions);
         self.handle_scrub_throttle(&ctx, &mut actions, now);
         for action in actions {
             // Any seek ends a selection preview (starting one sets it again).
@@ -438,6 +482,7 @@ impl eframe::App for VibePlayerApp {
             }
             self.apply(&ctx, action, now);
         }
+        self.resume_after_scrubbing(&ctx, now);
         self.update_media_controls();
         if self.session.as_ref().is_some_and(|s| s.player.is_playing()) {
             ctx.request_repaint_after(CONTROLS_IDLE);

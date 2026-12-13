@@ -88,6 +88,7 @@ impl VibePlayerApp {
                     self.close_editor();
                 }
             }
+            EditorAction::ToggleSettings => self.settings_open = !self.settings_open,
             EditorAction::OpenFile => {
                 if self.open_dialog.is_none() {
                     self.open_dialog = os::open_file_dialog();
@@ -98,12 +99,12 @@ impl VibePlayerApp {
             }
             EditorAction::Export => {
                 if let Some(editor) = &mut self.editor {
-                    editor.begin_export();
+                    editor.begin_export(self.settings.editor.export_folder.as_deref());
                 }
             }
             EditorAction::PreferencesChanged => {
                 if let Some(editor) = &self.editor {
-                    self.settings.editor = editor.preferences();
+                    editor.store_preferences(&mut self.settings.editor);
                     self.save_settings();
                 }
             }

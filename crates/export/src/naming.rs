@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 /// `clip.mp4` → `clip (trim).mp4`, next to the source.
-pub fn suggested_output(source: &Path) -> PathBuf {
+/// `video (trim).ext` in `folder`, or next to the source when there is none.
+pub fn suggested_output(source: &Path, folder: Option<&Path>) -> PathBuf {
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -10,7 +11,10 @@ pub fn suggested_output(source: &Path) -> PathBuf {
         Some(extension) => format!("{stem} (trim).{}", extension.to_string_lossy()),
         None => format!("{stem} (trim)"),
     };
-    source.with_file_name(name)
+    match folder {
+        Some(folder) => folder.join(name),
+        None => source.with_file_name(name),
+    }
 }
 
 /// `path`, or `name (2).ext`, `name (3).ext`… whichever doesn't exist yet.
@@ -51,10 +55,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn suggestion_sits_next_to_the_source_with_its_extension() {
+    fn suggestion_sits_next_to_the_source_unless_a_folder_is_chosen() {
         assert_eq!(
-            suggested_output(Path::new("/videos/clip.mkv")),
+            suggested_output(Path::new("/videos/clip.mkv"), None),
             PathBuf::from("/videos/clip (trim).mkv")
+        );
+        assert_eq!(
+            suggested_output(Path::new("/videos/clip.mkv"), Some(Path::new("/clips"))),
+            PathBuf::from("/clips/clip (trim).mkv")
         );
     }
 
