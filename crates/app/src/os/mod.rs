@@ -41,16 +41,46 @@ pub fn open_file_dialog() -> Option<PendingDialog> {
     }
 }
 
-/// Opens the system "Save as" dialog, starting from `suggested`. `None` if unsupported.
-pub fn save_file_dialog(suggested: &std::path::Path) -> Option<PendingDialog> {
+/// Opens the system "Save as" dialog, starting from `suggested`, or from the same name in
+/// `fallback_folder` if `suggested`'s folder is gone. `None` if unsupported.
+pub fn save_file_dialog(
+    suggested: &std::path::Path,
+    fallback_folder: &std::path::Path,
+) -> Option<PendingDialog> {
     #[cfg(windows)]
     {
-        windows::save_file_dialog(suggested).map(|result| PendingDialog { result })
+        windows::save_file_dialog(suggested, fallback_folder).map(|result| PendingDialog { result })
     }
     #[cfg(not(windows))]
     {
-        let _ = suggested;
+        let _ = (suggested, fallback_folder);
         None
+    }
+}
+
+/// Opens the system folder picker, starting in `current`. `None` if unsupported.
+pub fn folder_dialog(current: Option<&std::path::Path>) -> Option<PendingDialog> {
+    #[cfg(windows)]
+    {
+        windows::folder_dialog(current).map(|result| PendingDialog { result })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = current;
+        None
+    }
+}
+
+/// `suggested`, or the same file name in `fallback_folder` when `suggested`'s folder doesn't
+/// exist (a removed drive, a deleted folder). Touches the disk: not for the UI thread.
+pub fn in_existing_folder(
+    suggested: &std::path::Path,
+    fallback_folder: &std::path::Path,
+) -> PathBuf {
+    match (suggested.parent(), suggested.file_name()) {
+        (Some(folder), _) if folder.is_dir() => suggested.to_path_buf(),
+        (_, Some(name)) => fallback_folder.join(name),
+        _ => suggested.to_path_buf(),
     }
 }
 

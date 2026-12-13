@@ -1,6 +1,10 @@
+use std::path::Path;
+
 use eframe::egui::{self, RichText};
 use library::{ColorTheme, Settings};
 
+use crate::icons::Icon;
+use crate::os::{self, PendingDialog};
 use crate::theme;
 use crate::updates::Updates;
 use crate::widgets::{self, Kind, section_title};
@@ -11,6 +15,7 @@ pub fn show(
     open: &mut bool,
     settings: &mut Settings,
     updates: &mut Updates,
+    folder_dialog: &mut Option<PendingDialog>,
 ) -> bool {
     let mut changed = false;
     widgets::window("Settings")
@@ -90,6 +95,7 @@ pub fn show(
             )
             .on_hover_text("Re-encodes only the frames up to the next keyframe; the rest is copied")
             .changed();
+            changed |= export_folder(ui, &mut settings.editor.export_folder, folder_dialog);
 
             ui.add_space(6.0);
             section_title(ui, "Updates");
@@ -176,4 +182,53 @@ fn theme_swatches(ui: &mut egui::Ui, chosen: &mut ColorTheme) -> bool {
         }
     });
     changed
+}
+
+/// Where exports go: the video's own folder, or one the user picked.
+fn export_folder(
+    ui: &mut egui::Ui,
+    folder: &mut Option<std::path::PathBuf>,
+    dialog: &mut Option<PendingDialog>,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Save clips to");
+        let shown = folder
+            .as_deref()
+            .map_or_else(|| "The video's folder".to_owned(), short_folder);
+        let full = folder.as_deref().map_or_else(
+            || "Next to the video being cut".to_owned(),
+            |folder| folder.display().to_string(),
+        );
+        widgets::chip(ui, &shown).on_hover_text(full);
+        if folder.is_some()
+            && widgets::icon_button(ui, Icon::Close, 26.0, "Use the video's folder again").clicked()
+        {
+            *folder = None;
+            changed = true;
+        }
+        // Only Windows has a folder picker; elsewhere the folder is set in the settings file.
+        if cfg!(windows) {
+            let picking = dialog.is_some();
+            if widgets::button_enabled(ui, Kind::Ghost, None, "Choose…", !picking).clicked() {
+                *dialog = os::folder_dialog(folder.as_deref());
+            }
+        }
+    });
+    changed
+}
+
+/// The last two folders of a path, e.g. `…\Videos\Clips`, to keep the row short.
+fn short_folder(folder: &Path) -> String {
+    let parts: Vec<String> = folder
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .filter(|part| !part.is_empty() && part != "/" && part != "\\")
+        .collect();
+    let separator = std::path::MAIN_SEPARATOR;
+    match parts.len() {
+        0 => folder.display().to_string(),
+        1 | 2 => folder.display().to_string(),
+        n => format!("…{separator}{}{separator}{}", parts[n - 2], parts[n - 1]),
+    }
 }

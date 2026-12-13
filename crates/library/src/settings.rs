@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SETTINGS_VERSION: u32 = 1;
@@ -90,6 +92,8 @@ pub struct EditorPreferences {
     pub snap_to_keyframes: bool,
     /// Re-encode from the start to the next keyframe instead of moving the start back.
     pub smart_cut: bool,
+    /// Where exports go; `None` for the folder of the video being cut.
+    pub export_folder: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

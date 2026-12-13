@@ -98,12 +98,12 @@ impl VibePlayerApp {
             }
             EditorAction::Export => {
                 if let Some(editor) = &mut self.editor {
-                    editor.begin_export();
+                    editor.begin_export(self.settings.editor.export_folder.as_deref());
                 }
             }
             EditorAction::PreferencesChanged => {
                 if let Some(editor) = &self.editor {
-                    self.settings.editor = editor.preferences();
+                    editor.store_preferences(&mut self.settings.editor);
                     self.save_settings();
                 }
             }

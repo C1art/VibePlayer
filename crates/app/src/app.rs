@@ -48,6 +48,8 @@ pub struct VibePlayerApp {
     pub(crate) scroll_accumulator: f32,
     pub(crate) subtitles: SubtitleOverlay,
     pub(crate) open_dialog: Option<PendingDialog>,
+    /// Choosing the folder exports go to, from the settings.
+    folder_dialog: Option<PendingDialog>,
     pub(crate) media_controls: MediaControls,
     taskbar: Taskbar,
     /// How decoded pictures can stay on the renderer's GPU, where supported.
@@ -99,6 +101,7 @@ impl VibePlayerApp {
             scroll_accumulator: 0.0,
             subtitles: SubtitleOverlay::default(),
             open_dialog: None,
+            folder_dialog: None,
             media_controls: MediaControls::new(creation),
             taskbar: Taskbar::new(&creation.egui_ctx),
             gpu_sharing: creation
@@ -348,6 +351,15 @@ impl eframe::App for VibePlayerApp {
                 actions.push(Action::Open(path));
             }
         }
+        if let Some(dialog) = &self.folder_dialog
+            && let Some(choice) = dialog.poll()
+        {
+            self.folder_dialog = None;
+            if let Some(folder) = choice {
+                self.settings.editor.export_folder = Some(folder);
+                self.save_settings();
+            }
+        }
         self.fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
         self.window.observe(&ctx);
         actions.extend(shortcuts::read(
@@ -393,6 +405,7 @@ impl eframe::App for VibePlayerApp {
                 &mut self.settings_open,
                 &mut self.settings,
                 &mut self.updates,
+                &mut self.folder_dialog,
             );
             if self.settings.theme != theme {
                 self.apply_theme(&ctx);

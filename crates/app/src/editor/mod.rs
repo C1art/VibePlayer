@@ -155,11 +155,10 @@ impl Editor {
         ticks.rescale(self.timebase, Timebase::MICROS) - self.origin
     }
 
-    pub fn preferences(&self) -> EditorPreferences {
-        EditorPreferences {
-            snap_to_keyframes: self.snap_to_keyframes,
-            smart_cut: self.smart_cut,
-        }
+    /// Carries the editor's switches over to the saved preferences, leaving the rest alone.
+    pub fn store_preferences(&self, preferences: &mut EditorPreferences) {
+        preferences.snap_to_keyframes = self.snap_to_keyframes;
+        preferences.smart_cut = self.smart_cut;
     }
 
     /// Whether the export will re-encode the head of the cut.
@@ -287,13 +286,19 @@ impl Editor {
         self.export.as_ref().map_or(0.0, ExportJob::fraction)
     }
 
-    /// Asks where to save, or picks a free name next to the source if there's no dialog.
-    pub fn begin_export(&mut self) {
-        // The dialog's thread picks a free name; checking the disk here could stall the UI.
-        let suggested = export::suggested_output(&self.source);
-        match crate::os::save_file_dialog(&suggested) {
+    /// Asks where to save, starting in `folder` (the source's own when `None`), or picks a
+    /// free name there if there's no dialog.
+    pub fn begin_export(&mut self, folder: Option<&Path>) {
+        let suggested = export::suggested_output(&self.source, folder);
+        let source_folder = self.source.parent().unwrap_or(Path::new("."));
+        // The dialog's thread checks the folder and picks a free name; the disk could stall
+        // the UI here.
+        match crate::os::save_file_dialog(&suggested, source_folder) {
             Some(dialog) => self.save_dialog = Some(dialog),
-            None => self.export_to(export::unique_path(&suggested, Path::exists)),
+            None => {
+                let suggested = crate::os::in_existing_folder(&suggested, source_folder);
+                self.export_to(export::unique_path(&suggested, Path::exists));
+            }
         }
     }
 
