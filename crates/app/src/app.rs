@@ -449,6 +449,9 @@ impl eframe::App for VibePlayerApp {
         }
         settings_changed |= self.updates.show(&ctx, &mut self.settings);
         if settings_changed {
+            if let Some(editor) = &mut self.editor {
+                editor.load_preferences(&self.settings.editor);
+            }
             self.save_settings();
         }
         if self.updates.is_busy() {

@@ -88,6 +88,7 @@ impl VibePlayerApp {
                     self.close_editor();
                 }
             }
+            EditorAction::ToggleSettings => self.settings_open = !self.settings_open,
             EditorAction::OpenFile => {
                 if self.open_dialog.is_none() {
                     self.open_dialog = os::open_file_dialog();

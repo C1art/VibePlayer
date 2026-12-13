@@ -155,6 +155,15 @@ impl Editor {
         ticks.rescale(self.timebase, Timebase::MICROS) - self.origin
     }
 
+    /// Takes on switches changed in the settings while the editor is open.
+    pub fn load_preferences(&mut self, preferences: &EditorPreferences) {
+        if self.smart_cut != preferences.smart_cut {
+            self.result = None;
+        }
+        self.snap_to_keyframes = preferences.snap_to_keyframes;
+        self.smart_cut = preferences.smart_cut;
+    }
+
     /// Carries the editor's switches over to the saved preferences, leaving the rest alone.
     pub fn store_preferences(&self, preferences: &mut EditorPreferences) {
         preferences.snap_to_keyframes = self.snap_to_keyframes;
