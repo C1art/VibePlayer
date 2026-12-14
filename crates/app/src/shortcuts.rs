@@ -44,6 +44,8 @@ pub fn read(ctx: &egui::Context, seek_step: i64) -> Vec<Action> {
         pressed(Modifiers::NONE, Key::E, Action::ToggleEditor);
         pressed(Modifiers::NONE, Key::I, Action::TrimStartHere);
         pressed(Modifiers::NONE, Key::O, Action::TrimEndHere);
+        pressed(Modifiers::NONE, Key::X, Action::SplitHere);
+        pressed(Modifiers::NONE, Key::D, Action::TogglePieceHere);
         pressed(Modifiers::NONE, Key::A, Action::CycleAudio);
         pressed(Modifiers::NONE, Key::S, Action::CycleSubtitles);
         actions

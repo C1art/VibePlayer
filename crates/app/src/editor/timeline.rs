@@ -1,6 +1,7 @@
-use cut::Ticks;
+use cut::{Piece, Ticks};
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, pos2, vec2};
 
+use super::export::CutView;
 use crate::theme;
 
 /// What the user did on the timeline.
@@ -10,6 +11,11 @@ pub struct TimelineInput {
     pub end: Option<Ticks>,
     pub seek: Option<Ticks>,
     pub scrub: Option<Ticks>,
+    /// A split dragged from the first time to the second.
+    pub move_split: Option<(Ticks, Ticks)>,
+    pub remove_split: Option<Ticks>,
+    /// Keep or drop the piece containing this time.
+    pub toggle_piece: Option<Ticks>,
 }
 
 pub struct Timeline<'a> {
@@ -17,20 +23,21 @@ pub struct Timeline<'a> {
     pub position: Ticks,
     pub start: Ticks,
     pub end: Ticks,
-    /// Where a lossless cut really starts, when that's before the requested start.
-    pub keyframe_start: Option<Ticks>,
-    /// Frames re-encoded by a smart cut, from the start to here.
-    pub reencoded_until: Option<Ticks>,
+    pub pieces: &'a [Piece],
+    pub splits: &'a [Ticks],
+    /// Where each kept stretch really starts.
+    pub cuts: &'a [CutView],
     pub keyframes: &'a [Ticks],
     /// Peak loudness per equal slice of the file.
     pub waveform: &'a [f32],
 }
 
+const HEIGHT: f32 = 58.0;
+
 impl Timeline<'_> {
     pub fn show(&self, ui: &mut egui::Ui) -> TimelineInput {
-        let height = 54.0;
         let (rect, background) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+            ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click_and_drag());
         let duration = self.duration.0.max(1);
         let x_of = |t: Ticks| {
             rect.left() + rect.width() * (t.0.clamp(0, duration) as f32 / duration as f32)
@@ -46,27 +53,40 @@ impl Timeline<'_> {
         );
         painter.rect_filled(track, CornerRadius::same(8), theme::PANEL_RAISED);
         paint_waveform(&painter, track.shrink2(vec2(2.0, 3.0)), self.waveform);
-        let selected = Rect::from_x_y_ranges(x_of(self.start)..=x_of(self.end), track.y_range());
-        painter.rect_filled(
-            selected,
-            CornerRadius::same(6),
-            theme::accent().gamma_multiply(0.30),
-        );
-        if let Some(keyframe) = self.keyframe_start {
-            let span = Rect::from_x_y_ranges(x_of(keyframe)..=x_of(self.start), track.y_range());
-            painter.rect_filled(span, 0.0, theme::keyframe().gamma_multiply(0.30));
-            let x = x_of(keyframe);
-            painter.line_segment(
-                [pos2(x, track.top()), pos2(x, track.bottom())],
-                Stroke::new(2.0, theme::keyframe()),
-            );
+        let span = |from: Ticks, to: Ticks| {
+            Rect::from_x_y_ranges(x_of(from.min(to))..=x_of(from.max(to)), track.y_range())
+        };
+        for piece in self.pieces {
+            let area = span(piece.start, piece.end);
+            if piece.kept {
+                painter.rect_filled(area, 0.0, theme::accent().gamma_multiply(0.30));
+            } else {
+                paint_dropped(&painter, area);
+            }
         }
-        if let Some(until) = self.reencoded_until {
-            let span = Rect::from_x_y_ranges(x_of(self.start)..=x_of(until), track.y_range());
-            painter.rect_filled(span, 0.0, theme::smart().gamma_multiply(0.35));
+        for cut in self.cuts {
+            if cut.start != cut.requested {
+                painter.rect_filled(
+                    span(cut.start, cut.requested),
+                    0.0,
+                    theme::keyframe().gamma_multiply(0.30),
+                );
+                let x = x_of(cut.start);
+                painter.line_segment(
+                    [pos2(x, track.top()), pos2(x, track.bottom())],
+                    Stroke::new(2.0, theme::keyframe()),
+                );
+            }
+            if let Some(until) = cut.reencoded_until {
+                painter.rect_filled(
+                    span(cut.start, until),
+                    0.0,
+                    theme::smart().gamma_multiply(0.35),
+                );
+            }
         }
         painter.rect_stroke(
-            selected,
+            span(self.start, self.end),
             CornerRadius::same(6),
             Stroke::new(2.0, theme::accent()),
             egui::StrokeKind::Inside,
@@ -74,6 +94,30 @@ impl Timeline<'_> {
         self.paint_keyframes(&painter, rect, &x_of);
 
         let mut input = TimelineInput::default();
+        if self.pieces.len() > 1 {
+            for piece in self.pieces {
+                if piece_switch(ui, span(piece.start, piece.end), piece.kept) {
+                    input.toggle_piece = Some(piece.start);
+                }
+            }
+        }
+        let mut dragged_split = None;
+        for (index, &split) in self.splits.iter().enumerate() {
+            let response = split_grip(ui, track, x_of(split), index);
+            if let Some(pointer) = response.interact_pointer_pos()
+                && response.dragged()
+            {
+                let to = time_at(pointer.x);
+                input.move_split = Some((split, to));
+                dragged_split = Some(to);
+            }
+            if response.drag_stopped() {
+                input.seek = Some(split);
+            }
+            if response.double_clicked() {
+                input.remove_split = Some(split);
+            }
+        }
         let start_handle = handle(ui, track, x_of(self.start), "start handle");
         let end_handle = handle(ui, track, x_of(self.end), "end handle");
         if let Some(pointer) = start_handle.interact_pointer_pos()
@@ -107,6 +151,7 @@ impl Timeline<'_> {
             .filter(|_| background.dragged())
             .map(|pointer| time_at(pointer.x));
         let shown = dragged_to
+            .or(dragged_split)
             .or(input.start)
             .or(input.end)
             .unwrap_or(self.position);
@@ -135,6 +180,97 @@ impl Timeline<'_> {
             );
         }
     }
+}
+
+/// A dropped piece: darkened and struck through with diagonal lines.
+fn paint_dropped(painter: &egui::Painter, area: Rect) {
+    painter.rect_filled(area, 0.0, Color32::from_black_alpha(120));
+    let clipped = painter.with_clip_rect(area);
+    let stroke = Stroke::new(1.0, Color32::from_white_alpha(22));
+    let step = 9.0;
+    let mut x = area.left() - area.height();
+    while x < area.right() {
+        clipped.line_segment(
+            [pos2(x, area.bottom()), pos2(x + area.height(), area.top())],
+            stroke,
+        );
+        x += step;
+    }
+}
+
+/// A round switch at the top of a piece, a tick when kept and a cross when dropped. Returns
+/// whether it was clicked. Too narrow a piece has none; the shortcut still works.
+fn piece_switch(ui: &mut egui::Ui, piece: Rect, kept: bool) -> bool {
+    let radius = 8.0;
+    let center = pos2(piece.center().x, piece.top() + radius + 3.0);
+    let rect = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    if piece.width() < 2.0 * radius + 8.0 {
+        return false;
+    }
+    let response = ui
+        .interact(
+            rect,
+            ui.scope_id().with(("piece switch", center.x as i32)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if kept {
+            "Kept: click to drop this piece (D)"
+        } else {
+            "Dropped: click to keep this piece (D)"
+        });
+    let painter = ui.painter();
+    let (fill, mark) = match (kept, response.hovered()) {
+        (true, false) => (theme::accent(), theme::on_accent()),
+        (true, true) => (theme::TEXT, theme::PANEL),
+        (false, false) => (theme::HOVER, theme::TEXT_DIM),
+        (false, true) => (theme::TEXT, theme::PANEL),
+    };
+    painter.circle_filled(center, radius, fill);
+    let stroke = Stroke::new(1.6, mark);
+    let s = radius * 0.45;
+    if kept {
+        painter.line_segment(
+            [center + vec2(-s, 0.0), center + vec2(-s * 0.3, s * 0.7)],
+            stroke,
+        );
+        painter.line_segment(
+            [center + vec2(-s * 0.3, s * 0.7), center + vec2(s, -s * 0.6)],
+            stroke,
+        );
+    } else {
+        painter.line_segment([center + vec2(-s, -s), center + vec2(s, s)], stroke);
+        painter.line_segment([center + vec2(-s, s), center + vec2(s, -s)], stroke);
+    }
+    response.clicked()
+}
+
+/// A thin bar across the track where the clip is split.
+fn split_grip(ui: &mut egui::Ui, track: Rect, x: f32, index: usize) -> egui::Response {
+    let rect = Rect::from_center_size(pos2(x, track.center().y), vec2(10.0, track.height() + 8.0));
+    let response = ui
+        .interact(
+            rect,
+            ui.scope_id().with(("split", index)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+        .on_hover_text("Split: drag to move, double-click to remove");
+    let active = response.hovered() || response.dragged();
+    let bar = Rect::from_center_size(
+        rect.center(),
+        vec2(if active { 5.0 } else { 3.0 }, track.height() + 4.0),
+    );
+    ui.painter().rect_filled(
+        bar,
+        CornerRadius::same(2),
+        if active {
+            theme::TEXT
+        } else {
+            theme::TEXT.gamma_multiply(0.8)
+        },
+    );
+    response
 }
 
 /// One mirrored bar per pixel column, scaled to the loudest moment. The square root keeps

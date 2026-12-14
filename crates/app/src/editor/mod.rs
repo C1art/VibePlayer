@@ -1,29 +1,45 @@
-//! The bare-bones trim editor: in/out points, volume, a three-band EQ, lossless export.
+//! The clip editor: trim and split into pieces, crop, speed, and per-track audio.
 
 mod audio_card;
 mod audio_edits;
+mod crop_overlay;
+mod edits;
+mod export;
 mod keyframes;
 mod panel;
 mod status;
 mod timeline;
+mod tool_cards;
+mod trim_card;
 mod waveform;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use cut::{CutPlan, StreamIndex, Ticks, Timebase, TrimRequest};
+use ::export::{ExportJob, ExportResult, PieceLayout};
+use cut::{Aspect, Crop, Pieces, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
 use eframe::egui;
-use export::{ExportJob, ExportRequest, ExportResult};
-use library::{CutSession, EditorPreferences, TrackSession, log};
-use media::{AudioEdits, MediaInfo, StreamKind};
+use library::{CutSession, EditorPreferences, TrackSession};
+use media::{AudioEdits, MediaInfo, Rotation, Speed, StreamKind};
 use playback::AudioSelection;
 
 use crate::os::PendingDialog;
 
+pub use crop_overlay::show as show_crop;
 pub use panel::{EditorAction, height, show as show_panel};
 
-use audio_edits::{describe_audio, track_edit};
+use audio_edits::track_edit;
 use keyframes::{KeyframeFinder, KeyframeIndex};
 use waveform::Waveform;
+
+/// The editor's tools, one tab each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Trim,
+    Crop,
+    Speed,
+    Audio,
+}
 
 /// Editor state for the open file. Positions are microseconds from the start of the file,
 /// like the player's; cut points are converted to the primary stream's ticks for export.
@@ -35,6 +51,21 @@ pub struct Editor {
     duration: Ticks,
     pub start: Ticks,
     pub end: Ticks,
+    /// Splits and dropped pieces, in player microseconds.
+    pieces: Pieces,
+    /// Whether two or more kept stretches come out as one file or several.
+    pub layout: PieceLayout,
+    /// Of the upright picture.
+    crop: Option<Crop>,
+    pub aspect: Aspect,
+    /// The upright picture's size in pixels; `None` without video.
+    frame_size: Option<(u32, u32)>,
+    crop_drag: Option<crop_overlay::Drag>,
+    speed: Speed,
+    pub quality: VideoQuality,
+    pub tool: Tool,
+    /// The player's speed when the editor opened, given back when it closes.
+    pub player_speed: Speed,
     audio_streams: Vec<StreamIndex>,
     /// Tracks the export always rewrites, losslessly (a raw FLAC file's).
     lossless_rewrites: Vec<StreamIndex>,
@@ -81,6 +112,10 @@ impl Editor {
             .or_else(|| info.streams_of(StreamKind::Audio).next())?;
         let timebase = primary.timebase?;
         let audio_only = info.video().is_none();
+        let frame_size = info.video().map(|(_, video)| match video.rotation {
+            Rotation::Clockwise90 | Rotation::Clockwise270 => (video.height, video.width),
+            Rotation::None | Rotation::Half => (video.width, video.height),
+        });
         let duration = info.duration?;
         let mut editor = Editor {
             source: info.path.clone(),
@@ -90,13 +125,23 @@ impl Editor {
             duration,
             start: Ticks::ZERO,
             end: duration,
+            pieces: Pieces::default(),
+            layout: PieceLayout::Joined,
+            crop: None,
+            aspect: Aspect::Free,
+            frame_size,
+            crop_drag: None,
+            speed: Speed::NORMAL,
+            quality: preferences.video_quality,
+            tool: Tool::Trim,
+            player_speed: Speed::NORMAL,
             audio_streams: info
                 .streams_of(StreamKind::Audio)
                 .map(|stream| stream.index)
                 .collect(),
             lossless_rewrites: info
                 .streams_of(StreamKind::Audio)
-                .filter(|stream| export::rewritten_losslessly(info, stream))
+                .filter(|stream| ::export::rewritten_losslessly(info, stream))
                 .map(|stream| stream.index)
                 .collect(),
             audio_labels: info
@@ -129,7 +174,7 @@ impl Editor {
             snap_to_keyframes: preferences.snap_to_keyframes,
             previewing: false,
             smart_cut: preferences.smart_cut,
-            smart_cut_unavailable: export::smart_cut_support(info, primary.index).err(),
+            smart_cut_unavailable: ::export::smart_cut_support(info, primary.index).err(),
             export: None,
             result: None,
             save_dialog: None,
@@ -151,6 +196,17 @@ impl Editor {
             if session.merge_audio {
                 editor.audio.output = media::TrackOutput::Merged;
             }
+            let position = |ticks: &Ticks| editor.to_position(*ticks);
+            editor.pieces = Pieces::from_parts(
+                session.splits.iter().map(position).collect(),
+                session.dropped.iter().map(position).collect(),
+                session.first_dropped,
+            );
+            if session.separate_files {
+                editor.layout = PieceLayout::Separate;
+            }
+            editor.set_crop(session.crop);
+            editor.speed = Speed::from_percent(session.speed);
         }
         Some(editor)
     }
@@ -167,11 +223,6 @@ impl Editor {
         (position + self.origin).rescale(Timebase::MICROS, self.timebase)
     }
 
-    /// A stream timestamp as player microseconds.
-    pub fn stream_to_position(&self, ticks: Ticks) -> Ticks {
-        self.to_position(ticks)
-    }
-
     fn to_position(&self, ticks: Ticks) -> Ticks {
         ticks.rescale(self.timebase, Timebase::MICROS) - self.origin
     }
@@ -183,12 +234,14 @@ impl Editor {
         }
         self.snap_to_keyframes = preferences.snap_to_keyframes;
         self.smart_cut = preferences.smart_cut;
+        self.quality = preferences.video_quality;
     }
 
     /// Carries the editor's switches over to the saved preferences, leaving the rest alone.
     pub fn store_preferences(&self, preferences: &mut EditorPreferences) {
         preferences.snap_to_keyframes = self.snap_to_keyframes;
         preferences.smart_cut = self.smart_cut;
+        preferences.video_quality = self.quality;
     }
 
     /// Whether the export will re-encode the head of the cut.
@@ -249,31 +302,13 @@ impl Editor {
         self.result = None;
     }
 
-    fn request(&self) -> TrimRequest {
+    fn request(&self, start: Ticks, end: Ticks) -> TrimRequest {
         TrimRequest {
             stream: self.stream,
             timebase: self.timebase,
-            start: self.to_stream(self.start),
-            end: self.to_stream(self.end),
+            start: self.to_stream(start),
+            end: self.to_stream(end),
         }
-    }
-
-    /// The plan once the start's keyframe is known; `None` while looking it up.
-    pub fn plan(&mut self) -> Option<Result<CutPlan, cut::CutError>> {
-        let request = self.request();
-        let span = self.keyframes.lookup(request.start)?;
-        Some(match (span.before, span.after) {
-            (None, Some(first)) => request.plan_from_first_keyframe(first),
-            _ if self.uses_smart_cut() => {
-                request.plan_smart(span.before, span.after, &span.frame_times)
-            }
-            _ => request.plan(span.before),
-        })
-    }
-
-    /// Where the cut will really start, in player microseconds.
-    pub fn plan_start_position(&self, plan: &CutPlan) -> Ticks {
-        self.to_position(plan.start)
     }
 
     pub fn source(&self) -> &std::path::Path {
@@ -281,6 +316,7 @@ impl Editor {
     }
 
     pub fn session(&self, now: u64) -> CutSession {
+        let (splits, dropped, first_dropped) = self.pieces.parts();
         CutSession {
             path: self.source.clone(),
             timebase: self.timebase,
@@ -304,70 +340,13 @@ impl Editor {
                 })
                 .collect(),
             merge_audio: self.audio.output == media::TrackOutput::Merged,
+            splits: splits.iter().map(|&split| self.to_stream(split)).collect(),
+            dropped: dropped.iter().map(|&split| self.to_stream(split)).collect(),
+            first_dropped,
+            separate_files: self.layout == PieceLayout::Separate,
+            crop: self.crop,
+            speed: self.speed.percent(),
             saved_at: now,
-        }
-    }
-
-    pub fn is_exporting(&self) -> bool {
-        self.export.is_some()
-    }
-
-    pub fn export_fraction(&self) -> f32 {
-        self.export.as_ref().map_or(0.0, ExportJob::fraction)
-    }
-
-    /// Asks where to save, starting in `folder` (the source's own when `None`), or picks a
-    /// free name there if there's no dialog.
-    pub fn begin_export(&mut self, folder: Option<&Path>) {
-        let suggested = export::suggested_output(&self.source, folder);
-        let source_folder = self.source.parent().unwrap_or(Path::new("."));
-        // The dialog's thread checks the folder and picks a free name; the disk could stall
-        // the UI here.
-        match crate::os::save_file_dialog(&suggested, source_folder) {
-            Some(dialog) => self.save_dialog = Some(dialog),
-            None => {
-                let suggested = crate::os::in_existing_folder(&suggested, source_folder);
-                self.export_to(export::unique_path(&suggested, Path::exists));
-            }
-        }
-    }
-
-    fn export_to(&mut self, output: PathBuf) {
-        let plan = match self.plan() {
-            Some(Ok(plan)) => plan,
-            Some(Err(error)) => {
-                self.result = Some(Err(error.to_string()));
-                return;
-            }
-            None => {
-                self.result = Some(Err("Still finding the keyframe; try again".into()));
-                return;
-            }
-        };
-        self.result = None;
-        log::info(format!(
-            "exporting {} to {}: ticks {}..{} of stream {}, smart cut {}, audio {}",
-            self.source.display(),
-            output.display(),
-            plan.start.0,
-            plan.end.0,
-            plan.stream.0,
-            plan.reencode.map_or(0, |head| head.frames),
-            describe_audio(&self.audio)
-        ));
-        self.export = Some(ExportJob::start(ExportRequest {
-            source: self.source.clone(),
-            output,
-            pieces: vec![plan],
-            layout: export::PieceLayout::Joined,
-            video: export::VideoEdits::default(),
-            audio: self.audio.clone(),
-        }));
-    }
-
-    pub fn cancel_export(&mut self) {
-        if let Some(job) = &self.export {
-            job.cancel();
         }
     }
 
@@ -391,31 +370,7 @@ impl Editor {
             self.refresh_waveform_view();
             changed = true;
         }
-        if let Some(dialog) = &self.save_dialog
-            && let Some(choice) = dialog.poll()
-        {
-            self.save_dialog = None;
-            if let Some(path) = choice {
-                self.export_to(path);
-            }
-            changed = true;
-        }
-        if let Some(job) = &mut self.export {
-            changed = true;
-            if let Some(result) = job.poll() {
-                match &result {
-                    Ok(done) => log::info(format!(
-                        "exported {} file(s): {:.2} s, {} frames re-encoded",
-                        done.outputs.len(),
-                        done.duration.0 as f64 / 1e6,
-                        done.reencoded_frames
-                    )),
-                    Err(error) => log::error(format!("export failed: {error}")),
-                }
-                self.export = None;
-                self.result = Some(result.map_err(|error| error.to_string()));
-            }
-        }
+        changed |= self.poll_export();
         changed
     }
 }

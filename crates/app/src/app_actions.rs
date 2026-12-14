@@ -62,6 +62,8 @@ impl VibePlayerApp {
             Action::ToggleEditor => self.toggle_editor(ctx),
             Action::TrimStartHere => self.set_trim_point(true),
             Action::TrimEndHere => self.set_trim_point(false),
+            Action::SplitHere => self.split_here(),
+            Action::TogglePieceHere => self.toggle_piece_here(),
             Action::Editor(action) => self.apply_editor(action, now),
             other => self.apply_to_player(other, now),
         }
@@ -176,6 +178,8 @@ impl VibePlayerApp {
             | Action::ToggleEditor
             | Action::TrimStartHere
             | Action::TrimEndHere
+            | Action::SplitHere
+            | Action::TogglePieceHere
             | Action::Editor(_) => {}
         }
     }

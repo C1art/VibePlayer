@@ -1,32 +1,39 @@
 use std::path::PathBuf;
 
-use cut::{ClockPrecision, ClockTime, Ticks, Timebase};
+use cut::{ClockPrecision, ClockTime, Ticks, Timebase, VideoQuality};
 use eframe::egui::{self, Align, Layout, Rect, RichText, pos2, vec2};
 use playback::SeekMode;
 
-use super::Editor;
+use super::audio_card::SLIDER_ROW_HEIGHT;
+use super::export::CutView;
 use super::status::status;
 use super::timeline::Timeline;
+use super::{Editor, Tool};
 use crate::icons::Icon;
 use crate::theme;
-use crate::widgets::{self, Kind, badge, button, chip, icon_button, section_title};
+use crate::widgets::{self, Kind, Segment, badge, button, chip, icon_button, menu_pill};
 
 const PADDING: egui::Vec2 = vec2(22.0, 14.0);
-const CARD_GAP: f32 = 12.0;
-const CLIP_WIDTH: f32 = 290.0;
-const CUT_WIDTH: f32 = 290.0;
+const ROW_GAP: f32 = 10.0;
+const CARD_MARGIN: egui::Vec2 = vec2(14.0, 10.0);
+/// Three rows of tool controls.
+const TOOL_HEIGHT: f32 = 3.0 * 28.0 + 2.0 * 8.0;
 /// Narrower than this, the audio sliders go two to a row.
 const AUDIO_ONE_ROW_WIDTH: f32 = 470.0;
-use super::audio_card::SLIDER_ROW_HEIGHT;
 
 /// The panel's height in a window `width` points wide: taller when narrow, so the audio
 /// sliders have room.
 pub fn height(width: f32) -> f32 {
-    300.0 + extra_slider_rows(width) as f32 * (SLIDER_ROW_HEIGHT + 6.0)
+    2.0 * PADDING.y + 58.0 + 34.0 + card_height(width) + 2.0 * CARD_MARGIN.y + 30.0 + 3.0 * ROW_GAP
+}
+
+/// The tool card's inner height: its tabs and the tallest tool.
+fn card_height(width: f32) -> f32 {
+    28.0 + 8.0 + TOOL_HEIGHT + extra_slider_rows(width) as f32 * (SLIDER_ROW_HEIGHT + 6.0)
 }
 
 fn extra_slider_rows(width: f32) -> usize {
-    let audio = width - 2.0 * PADDING.x - CLIP_WIDTH - CUT_WIDTH - 2.0 * CARD_GAP;
+    let audio = width - 2.0 * PADDING.x - 2.0 * CARD_MARGIN.x;
     usize::from(audio < AUDIO_ONE_ROW_WIDTH)
 }
 
@@ -42,6 +49,7 @@ pub enum EditorAction {
     StartToKeyframe { forward: bool },
     PreviewSelection,
     AudioChanged,
+    SpeedChanged,
     PreferencesChanged,
     Export,
     Cancel,
@@ -68,8 +76,6 @@ pub fn show(
         pos2(area.left(), area.bottom() - height(area.width())),
         area.max,
     );
-    let extra_rows = extra_slider_rows(area.width());
-    let card_height = CARD_HEIGHT + extra_rows as f32 * (SLIDER_ROW_HEIGHT + 6.0);
     ui.painter().rect_filled(rect, 0.0, theme::PANEL);
     ui.painter().line_segment(
         [rect.left_top(), rect.right_top()],
@@ -77,91 +83,59 @@ pub fn show(
     );
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(PADDING)));
     let ui = &mut child;
-    ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+    ui.spacing_mut().item_spacing = vec2(8.0, ROW_GAP);
     let mut actions = Vec::new();
 
-    let plan = editor.plan();
-    let keyframe_start = match &plan {
-        Some(Ok(plan)) if plan.start_shift() != Ticks::ZERO => {
-            Some(editor.plan_start_position(plan))
-        }
-        _ => None,
+    let plans = editor.plans();
+    let cuts = match &plans {
+        Some(Ok(plans)) => editor.cut_views(plans),
+        _ => Vec::new(),
     };
-    let reencoded_until = match &plan {
-        Some(Ok(plan)) => plan
-            .reencode
-            .map(|head| editor.stream_to_position(head.until)),
-        _ => None,
-    };
-    let length = match &plan {
-        Some(Ok(plan)) => plan.duration().rescale(plan.timebase, Timebase::MICROS),
-        _ => editor.end - editor.start,
-    };
-
-    timeline(
-        ui,
-        editor,
-        position,
-        keyframe_start,
-        reencoded_until,
-        &mut actions,
-    );
+    timeline(ui, editor, position, &cuts, &mut actions);
     transport(ui, editor, position, playing, &mut actions);
-
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = CARD_GAP;
-        card(ui, CLIP_WIDTH, card_height, |ui| {
-            clip_card(ui, editor, length, &mut actions);
-        });
-        // Snapping and smart cut are about keyframes, which audio doesn't have.
-        if !editor.is_audio_only() {
-            card(ui, CUT_WIDTH, card_height, |ui| {
-                cut_card(ui, editor, &mut actions);
-            });
-        }
-        let rest = ui.available_width();
-        card(ui, rest, card_height, |ui| {
-            super::audio_card::show(ui, editor, 1 + extra_rows, &mut actions);
-        });
-    });
-
-    let status = status(editor, plan.as_ref(), reencoded_until);
-    let ready = plan.as_ref().is_some_and(Result::is_ok);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        export_area(ui, editor, ready, &mut actions);
-        show_result(ui, editor, &mut actions);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            if reencoded_until.is_some() {
-                badge(ui, "Smart cut", theme::smart());
-            } else {
-                badge(ui, "Lossless", theme::SUCCESS);
+    let card_height = card_height(area.width());
+    let slider_rows = 1 + extra_slider_rows(area.width());
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(
+            CARD_MARGIN.x as i8,
+            CARD_MARGIN.y as i8,
+        ))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(card_height);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            tabs(ui, editor);
+            match editor.tool {
+                Tool::Trim => super::trim_card::show(ui, editor, position, &mut actions),
+                Tool::Crop => super::tool_cards::crop(ui, editor),
+                Tool::Speed => super::tool_cards::speed(ui, editor, &mut actions),
+                Tool::Audio => super::audio_card::show(ui, editor, slider_rows, &mut actions),
             }
-            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 4.0, status.color);
-            ui.add(egui::Label::new(RichText::new(&status.text).color(theme::TEXT)).truncate());
         });
-    });
+    footer(ui, editor, plans.as_ref(), &cuts, &mut actions);
     actions
 }
-
-const CARD_HEIGHT: f32 = 104.0;
 
 fn timeline(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     position: Ticks,
-    keyframe_start: Option<Ticks>,
-    reencoded_until: Option<Ticks>,
+    cuts: &[CutView],
     actions: &mut Vec<EditorAction>,
 ) {
     let keyframes: Vec<Ticks> = editor.keyframe_positions().collect();
+    let pieces = editor.pieces();
+    let splits = editor.splits();
     let input = Timeline {
         duration: editor.duration(),
         position,
         start: editor.start,
         end: editor.end,
-        keyframe_start,
-        reencoded_until,
+        pieces: &pieces,
+        splits: &splits,
+        cuts,
         keyframes: &keyframes,
         waveform: editor.waveform(),
     }
@@ -173,6 +147,16 @@ fn timeline(
     if let Some(end) = input.end {
         editor.set_end(end);
         actions.push(EditorAction::Seek(end, SeekMode::Keyframe));
+    }
+    if let Some((from, to)) = input.move_split {
+        editor.move_split(from, to);
+        actions.push(EditorAction::Seek(to, SeekMode::Keyframe));
+    }
+    if let Some(split) = input.remove_split {
+        editor.remove_split(split);
+    }
+    if let Some(at) = input.toggle_piece {
+        editor.toggle_piece(at);
     }
     if let Some(at) = input.scrub {
         actions.push(EditorAction::Seek(at, SeekMode::Keyframe));
@@ -222,8 +206,8 @@ fn transport(
                 actions.push(EditorAction::OpenFile);
             }
             ui.add_space(8.0);
-            if button(ui, Kind::Secondary, Some(Icon::Play), "Preview clip")
-                .on_hover_text("Play from the start point to the end point")
+            if button(ui, Kind::Secondary, Some(Icon::Play), "Preview")
+                .on_hover_text("Play the kept pieces as they will be saved")
                 .clicked()
             {
                 actions.push(EditorAction::PreviewSelection);
@@ -241,112 +225,127 @@ fn transport(
     });
 }
 
-/// A bordered group of controls, all the same height.
-fn card(ui: &mut egui::Ui, width: f32, height: f32, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.set_width((width - 30.0).max(120.0));
-            ui.set_height(height);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                contents(ui);
-            });
-        });
-}
-
-/// A card's heading, with an optional note on the right.
-fn card_title(ui: &mut egui::Ui, title: &str, note: Option<(&str, egui::Color32)>) {
+/// The tool tabs, a dot on each that changes the export, and a note on the right.
+fn tabs(ui: &mut egui::Ui, editor: &mut Editor) {
+    let mut tools = vec![Tool::Trim];
+    if editor.frame_size().is_some() {
+        tools.push(Tool::Crop);
+    }
+    tools.extend([Tool::Speed, Tool::Audio]);
+    let segments: Vec<Segment<'_>> = tools
+        .iter()
+        .map(|&tool| match tool {
+            Tool::Trim => Segment {
+                label: "Trim",
+                tooltip: "Start, end and pieces",
+                marked: editor.trimmed(),
+            },
+            Tool::Crop => Segment {
+                label: "Crop",
+                tooltip: "Keep part of the picture",
+                marked: editor.crop().is_some(),
+            },
+            Tool::Speed => Segment {
+                label: "Speed",
+                tooltip: "Speed the clip up or slow it down",
+                marked: editor.speed() != media::Speed::NORMAL,
+            },
+            Tool::Audio => Segment {
+                label: "Audio",
+                tooltip: "Volume, EQ and tracks",
+                marked: !editor.audio_changes().is_none(),
+            },
+        })
+        .collect();
+    let picked = tools
+        .iter()
+        .position(|&tool| tool == editor.tool)
+        .unwrap_or(0);
     ui.horizontal(|ui| {
-        section_title(ui, title);
+        if let Some(index) = widgets::segmented(ui, &segments, picked) {
+            editor.tool = tools[index];
+        }
+        let note = match editor.tool {
+            Tool::Trim => Some((length_note(editor), theme::TEXT_DIM)),
+            Tool::Audio => {
+                let (note, color) = super::audio_card::note(editor);
+                Some((note.to_owned(), color))
+            }
+            Tool::Crop | Tool::Speed => None,
+        };
         if let Some((note, color)) = note {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(note).size(12.0).color(color));
+                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(color)).truncate());
             });
         }
     });
 }
 
-fn clip_card(
+/// How long the export will be, and in how many pieces.
+fn length_note(editor: &Editor) -> String {
+    let kept = editor.kept_ranges();
+    let total = kept
+        .iter()
+        .map(|&(start, end)| end - start)
+        .fold(Ticks::ZERO, |sum, length| sum + length);
+    let length = clock(editor.speed().media_to_wall(total));
+    match kept.len() {
+        0 | 1 => format!("Length {length}"),
+        count => format!("{count} pieces · Length {length}"),
+    }
+}
+
+fn footer(
     ui: &mut egui::Ui,
     editor: &mut Editor,
-    length: Ticks,
+    plans: Option<&super::export::Plans>,
+    cuts: &[CutView],
     actions: &mut Vec<EditorAction>,
 ) {
-    let length = format!("Length {}", clock(length));
-    card_title(ui, "Clip", Some((&length, theme::TEXT_DIM)));
-    egui::Grid::new("trim points")
-        .num_columns(3)
-        .spacing(vec2(6.0, 6.0))
-        .show(ui, |ui| {
-            trim_label(ui, "Start");
-            chip(ui, &clock(editor.start));
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if editor.is_audio_only() {
-                    return;
-                }
-                if icon_button(
-                    ui,
-                    Icon::SkipBack,
-                    28.0,
-                    "Move the start to the previous keyframe",
-                )
-                .clicked()
-                {
-                    actions.push(EditorAction::StartToKeyframe { forward: false });
-                }
-                if icon_button(
-                    ui,
-                    Icon::SkipForward,
-                    28.0,
-                    "Move the start to the next keyframe",
-                )
-                .clicked()
-                {
-                    actions.push(EditorAction::StartToKeyframe { forward: true });
-                }
-            });
-            ui.end_row();
-            trim_label(ui, "End");
-            chip(ui, &clock(editor.end));
-            ui.end_row();
+    let status = status(editor, plans, cuts);
+    let ready = plans.is_some_and(Result::is_ok);
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        export_area(ui, editor, ready, actions);
+        show_result(ui, editor, actions);
+        if editor.reencodes() && !editor.is_exporting() && !editor.is_audio_only() {
+            quality_picker(ui, editor, actions);
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            if editor.reencodes() {
+                badge(ui, "Re-encode", theme::smart());
+            } else if cuts.iter().any(|cut| cut.reencoded_until.is_some()) {
+                badge(ui, "Smart cut", theme::smart());
+            } else {
+                badge(ui, "Lossless", theme::SUCCESS);
+            }
+            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, status.color);
+            ui.add(egui::Label::new(RichText::new(&status.text).color(theme::TEXT)).truncate());
         });
+    });
 }
 
-fn trim_label(ui: &mut egui::Ui, label: &str) {
-    ui.label(RichText::new(label).size(12.5).color(theme::TEXT_DIM));
-}
-
-fn cut_card(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>) {
-    card_title(ui, "Cut", None);
-    if widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap start to keyframes")
-        .on_hover_text("Dragging the start sticks to keyframes, where a lossless cut can begin")
-        .changed()
-    {
-        actions.push(EditorAction::PreferencesChanged);
-    }
-    let available = editor.smart_cut_unavailable.is_none();
-    let response = widgets::toggle_enabled(
+/// How good the re-encoded video looks against how big its file is.
+fn quality_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>) {
+    let response = menu_pill(
         ui,
-        &mut editor.smart_cut,
-        "Frame-accurate start (smart cut)",
-        available,
+        &format!("Quality: {}", editor.quality.label()),
+        "How the re-encoded video trades picture quality for file size",
     );
-    let response = match &editor.smart_cut_unavailable {
-        Some(reason) => response
-            .on_disabled_hover_text(reason.clone())
-            .on_hover_text(reason.clone()),
-        None => response.on_hover_text(
-            "Re-encodes only the frames up to the next keyframe; the rest is still copied",
-        ),
-    };
-    if response.changed() {
-        editor.result = None;
-        actions.push(EditorAction::PreferencesChanged);
-    }
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(150.0);
+        for quality in VideoQuality::ALL {
+            if ui
+                .selectable_label(editor.quality == quality, quality.label())
+                .clicked()
+                && editor.quality != quality
+            {
+                editor.quality = quality;
+                editor.result = None;
+                actions.push(EditorAction::PreferencesChanged);
+            }
+        }
+    });
 }
 
 fn export_area(ui: &mut egui::Ui, editor: &Editor, ready: bool, actions: &mut Vec<EditorAction>) {
@@ -388,17 +387,44 @@ fn show_result(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorActio
                     .unwrap_or_default(),
                 count => format!("{count} files"),
             };
-            let paths: Vec<String> = result
+            let mut details: Vec<String> = result
                 .outputs
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect();
+            if let Some(encoder) = result.video_encoder {
+                details.push(format!("Video encoded by {}", encoder_name(encoder)));
+            }
             ui.label(RichText::new(format!("Saved {saved}")).color(theme::SUCCESS))
-                .on_hover_text(paths.join("\n"));
+                .on_hover_text(details.join("\n"));
         }
         Some(Err(error)) => {
             ui.label(RichText::new(error).color(theme::DANGER));
         }
         None => {}
     }
+}
+
+/// Which hardware an FFmpeg encoder runs on, for people.
+fn encoder_name(encoder: &str) -> String {
+    let on = if encoder.ends_with("_nvenc") {
+        "the NVIDIA GPU"
+    } else if encoder.ends_with("_qsv") {
+        "the Intel GPU"
+    } else if encoder.ends_with("_amf") {
+        "the AMD GPU"
+    } else {
+        "the CPU"
+    };
+    format!("{on} ({encoder})")
+}
+
+/// One row of a tool's controls, vertically centered.
+pub(super) fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 28.0),
+        Layout::left_to_right(Align::Center),
+        add,
+    )
+    .inner
 }

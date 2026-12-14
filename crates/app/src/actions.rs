@@ -40,6 +40,9 @@ pub enum Action {
     /// Set the trim start or end at the current position (editor only).
     TrimStartHere,
     TrimEndHere,
+    /// Split the clip at the current position, or keep or drop the piece there (editor only).
+    SplitHere,
+    TogglePieceHere,
     ShowOpenDialog,
     Open(PathBuf),
     SelectAudio(playback::AudioSelection),

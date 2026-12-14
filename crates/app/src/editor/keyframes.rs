@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::thread;
 
@@ -6,57 +7,78 @@ use cut::{StreamIndex, Ticks};
 use eframe::egui;
 use media::{Demuxer, KeyframeSpan};
 
-/// Looks up the keyframes around the trim start on a worker, so dragging never blocks the UI.
+/// Looks up the keyframes around each piece's start on a worker, so dragging never blocks
+/// the UI.
 pub struct KeyframeFinder {
-    requests: Sender<Ticks>,
+    requests: Sender<Vec<Ticks>>,
     results: Receiver<(Ticks, KeyframeSpan)>,
-    latest: Option<(Ticks, KeyframeSpan)>,
-    asked: Option<Ticks>,
+    known: HashMap<Ticks, KeyframeSpan>,
+    asked: Vec<Ticks>,
 }
+
+/// Lookups remembered before old ones are let go, e.g. while dragging.
+const KNOWN_LIMIT: usize = 256;
 
 impl KeyframeFinder {
     pub fn new(path: PathBuf, stream: StreamIndex, repaint: egui::Context) -> KeyframeFinder {
-        let (requests, request_receiver) = channel::unbounded::<Ticks>();
+        let (requests, request_receiver) = channel::unbounded::<Vec<Ticks>>();
         let (result_sender, results) = channel::unbounded();
         let _ = thread::Builder::new()
             .name("keyframe lookup".into())
             .spawn(move || {
                 let mut demuxer = Demuxer::open(&path).ok();
                 while let Ok(first) = request_receiver.recv() {
-                    let target = request_receiver.try_iter().last().unwrap_or(first);
-                    let span = demuxer
-                        .as_mut()
-                        .and_then(|d| d.keyframes_around(stream, target).ok())
-                        .unwrap_or_default();
-                    if result_sender.send((target, span)).is_err() {
-                        return;
+                    // Only the latest set of targets matters; older ones were dragged past.
+                    let mut targets = request_receiver.try_iter().last().unwrap_or(first);
+                    while let Some(target) = targets.pop() {
+                        let span = demuxer
+                            .as_mut()
+                            .and_then(|d| d.keyframes_around(stream, target).ok())
+                            .unwrap_or_default();
+                        if result_sender.send((target, span)).is_err() {
+                            return;
+                        }
+                        repaint.request_repaint();
+                        if let Some(newer) = request_receiver.try_iter().last() {
+                            targets = newer;
+                        }
                     }
-                    repaint.request_repaint();
                 }
             });
         KeyframeFinder {
             requests,
             results,
-            latest: None,
-            asked: None,
+            known: HashMap::new(),
+            asked: Vec::new(),
         }
     }
 
-    /// The keyframes around `target` (stream ticks), once known.
-    pub fn lookup(&mut self, target: Ticks) -> Option<KeyframeSpan> {
-        while let Ok(result) = self.results.try_recv() {
-            self.latest = Some(result);
+    /// The keyframes around each of `targets` (stream ticks), once all are known.
+    pub fn lookup(&mut self, targets: &[Ticks]) -> Option<Vec<KeyframeSpan>> {
+        for (target, span) in self.results.try_iter() {
+            self.known.insert(target, span);
         }
-        match &self.latest {
-            Some((asked, span)) if *asked == target => Some(span.clone()),
-            _ => {
-                if self.asked != Some(target) {
-                    self.asked = Some(target);
-                    let _ = self.requests.send(target);
-                }
-                None
-            }
+        if self.known.len() > KNOWN_LIMIT {
+            self.known.retain(|target, _| targets.contains(target));
         }
+        let missing: Vec<Ticks> = targets
+            .iter()
+            .copied()
+            .filter(|target| !self.known.contains_key(target))
+            .collect();
+        if missing.is_empty() {
+            return Some(
+                targets
+                    .iter()
+                    .map(|target| self.known[target].clone())
+                    .collect(),
+            );
+        }
+        if missing != self.asked {
+            self.asked.clone_from(&missing);
+            let _ = self.requests.send(missing);
+        }
+        None
     }
 }
 
