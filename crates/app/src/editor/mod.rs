@@ -62,8 +62,8 @@ pub struct Editor {
     pub aspect: Aspect,
     /// The piece (by its start) whose crop handles are up before any crop is drawn.
     cropping: Option<Ticks>,
-    /// The upright picture's size in pixels, after the editor's turn; `None` without video.
-    frame_size: Option<(u32, u32)>,
+    /// The upright picture's size in pixels, before the editor's turn; `None` without video.
+    upright_size: Option<(u32, u32)>,
     crop_drag: Option<crop_overlay::Drag>,
     pub quality: VideoQuality,
     /// What the export makes, as last chosen.
@@ -124,7 +124,7 @@ impl Editor {
             .or_else(|| info.streams_of(StreamKind::Audio).next())?;
         let timebase = primary.timebase?;
         let audio_only = info.video().is_none();
-        let frame_size = info.video().map(|(_, video)| match video.rotation {
+        let upright_size = info.video().map(|(_, video)| match video.rotation {
             Rotation::Clockwise90 | Rotation::Clockwise270 => (video.height, video.width),
             Rotation::None | Rotation::Half => (video.width, video.height),
         });
@@ -142,7 +142,7 @@ impl Editor {
             previewed: None,
             aspect: Aspect::Free,
             cropping: None,
-            frame_size,
+            upright_size,
             crop_drag: None,
             quality: preferences.video_quality,
             // Each file starts as a video; the rest of the choices carry over.

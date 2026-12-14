@@ -178,13 +178,19 @@ impl Editor {
         self.state.pieces.edits_at_mut(self.focus)
     }
 
+    /// The picture's size in pixels after the editor's turn, the space crops are in.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
-        self.frame_size
+        let (width, height) = self.upright_size?;
+        Some(if self.state.turn.is_sideways() {
+            (height, width)
+        } else {
+            (width, height)
+        })
     }
 
     /// `crop` kept inside the picture; the whole picture is no crop.
     pub(super) fn fitted_crop(&self, crop: Option<Crop>) -> Option<Crop> {
-        let (width, height) = self.frame_size?;
+        let (width, height) = self.frame_size()?;
         crop.map(|crop| crop.fitted(width, height))
             .filter(|crop| !crop.is_full(width, height))
     }
@@ -220,7 +226,7 @@ impl Editor {
     /// Holds the crop to `aspect`, reshaping the current one around its center.
     pub fn set_aspect(&mut self, aspect: Aspect) {
         self.aspect = aspect;
-        let Some((width, height)) = self.frame_size else {
+        let Some((width, height)) = self.frame_size() else {
             return;
         };
         if aspect != Aspect::Free {

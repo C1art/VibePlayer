@@ -12,9 +12,6 @@ impl Editor {
     /// Takes up the work saved in `session`, kept to what fits this file.
     pub(super) fn restore(&mut self, session: &CutSession) {
         let turn = Rotation::from_quarter_turns(session.turn);
-        if turn.is_sideways() {
-            self.frame_size = self.frame_size.map(|(width, height)| (height, width));
-        }
         let start = self
             .to_position(session.start)
             .clamp(Ticks::ZERO, self.duration);

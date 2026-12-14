@@ -19,13 +19,12 @@ impl Editor {
     pub fn rotate(&mut self, clockwise: bool) {
         let quarters = if clockwise { 1 } else { 3 };
         for _ in 0..quarters {
-            let Some((width, height)) = self.frame_size else {
+            let Some((_, height)) = self.frame_size() else {
                 return;
             };
             for edits in self.state.pieces.all_edits_mut() {
                 edits.crop = edits.crop.map(|crop| crop.turned_clockwise(height));
             }
-            self.frame_size = Some((height, width));
             self.state.turn = self.state.turn.then(Rotation::Clockwise90);
         }
         self.aspect = match self.aspect {
