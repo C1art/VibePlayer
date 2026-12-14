@@ -1,10 +1,10 @@
-//! The crop drawn over the video: outside it is shaded, and on the Crop tab its edges and
-//! corners drag and its inside moves it.
+//! The crop drawn over the video: outside it is shaded, its edges and corners drag and its
+//! inside moves it.
 
 use cut::{Crop, MIN_CROP_SIDE};
 use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
-use super::{Editor, Tool};
+use super::Editor;
 use crate::theme;
 
 /// A drag in progress: which part was grabbed, and the rectangle so far in picture pixels,
@@ -41,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, video: Rect, editor: &mut Editor) {
     let Some((width, height)) = editor.frame_size() else {
         return;
     };
-    let editing = editor.tool == Tool::Crop;
+    let editing = editor.is_cropping();
     if editor.crop().is_none() && !editing {
         return;
     }

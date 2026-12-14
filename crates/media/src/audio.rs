@@ -3,8 +3,8 @@ use std::mem;
 
 use cut::{Ticks, Timebase};
 
-use crate::MediaError;
 use crate::ffi::{CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams};
+use crate::{MediaError, Sound};
 
 /// Playback speed as a percentage; 100 is normal speed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -98,6 +98,7 @@ pub struct LevelSpan {
     pub to: Ticks,
     pub gain: Decibels,
     pub equalizer: Equalizer,
+    pub sound: Sound,
 }
 
 /// Gain and EQ filters that each act only inside their span, measured on the input timeline.
@@ -111,7 +112,9 @@ fn span_filters(spans: &[LevelSpan]) -> String {
             seconds(span.to)
         );
         chain.push_str(&span.equalizer.filters(&enable));
-        if span.gain.0 != 0 {
+        if span.sound == Sound::Muted {
+            let _ = write!(chain, "volume=0{enable},");
+        } else if span.gain.0 != 0 {
             let _ = write!(
                 chain,
                 "volume={:.1}dB{enable},",
@@ -129,6 +132,7 @@ pub struct AudioEffects {
     /// Fixed gain for export; playback volume is applied live by the output instead.
     pub gain: Decibels,
     pub equalizer: Equalizer,
+    pub sound: Sound,
     /// For export: keeps only the samples from the first to the second time (absolute
     /// microseconds), cutting inside frames where they fall.
     pub trim: Option<(Ticks, Ticks)>,
@@ -140,6 +144,7 @@ impl Default for AudioEffects {
             speed: Speed::NORMAL,
             gain: Decibels(0),
             equalizer: Equalizer::default(),
+            sound: Sound::On,
             trim: None,
         }
     }
@@ -413,7 +418,9 @@ impl AudioDecoder {
         description.push_str(&span_filters(&self.levels));
         description.push_str(&self.effects.speed.atempo_chain());
         description.push_str(&self.effects.equalizer.filters(""));
-        if self.effects.gain.0 != 0 {
+        if self.effects.sound == Sound::Muted {
+            description.push_str("volume=0,");
+        } else if self.effects.gain.0 != 0 {
             let _ = write!(
                 description,
                 "volume={:.1}dB,",

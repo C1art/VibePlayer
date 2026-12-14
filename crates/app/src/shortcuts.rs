@@ -26,7 +26,7 @@ pub fn read(ctx: &egui::Context, seek_step: i64, split: &KeyBinding) -> Vec<Acti
 }
 
 /// The shortcuts that can't be changed.
-fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 28] {
+fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 29] {
     let none = Modifiers::NONE;
     let ctrl = Modifiers::COMMAND;
     [
@@ -37,6 +37,7 @@ fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 28] {
         (ctrl | Modifiers::SHIFT, Key::Z, Action::Redo),
         (ctrl, Key::Z, Action::Undo),
         (ctrl, Key::Y, Action::Redo),
+        (ctrl | Modifiers::SHIFT, Key::S, Action::Snapshot),
         (
             none,
             Key::ArrowLeft,

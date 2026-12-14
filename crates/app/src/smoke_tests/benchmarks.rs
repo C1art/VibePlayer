@@ -216,6 +216,7 @@ fn export_speed() {
                 }]],
                 audio: media::AudioEdits::default(),
                 quality: cut::VideoQuality::default(),
+                options: export::OutputOptions::default(),
             };
             match export::run(&request, &AtomicBool::new(false), &|_| {}) {
                 Ok(_) => samples.push(millis(start.elapsed())),

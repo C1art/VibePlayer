@@ -9,7 +9,7 @@ use crate::ffi::{
     CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams,
     VideoEncoderSpec, pixel_format_name,
 };
-use crate::{MediaError, Rotation, VideoFrame};
+use crate::{MediaError, RgbaImage, Rotation, VideoFrame};
 
 /// The codec a re-encode produces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,13 +17,16 @@ pub enum TargetCodec {
     H264,
     Hevc,
     Vp9,
+    Gif,
 }
 
 impl TargetCodec {
     /// HEVC for HEVC or high-bit-depth sources (GPU H.264 encoders are 8-bit only), VP9 for
     /// WebM, else H.264.
     pub fn for_source(source: &StreamParams, extension: &str) -> TargetCodec {
-        if extension.eq_ignore_ascii_case("webm") {
+        if extension.eq_ignore_ascii_case("gif") {
+            TargetCodec::Gif
+        } else if extension.eq_ignore_ascii_case("webm") {
             TargetCodec::Vp9
         } else if source.view().codec_name() == "hevc" || is_high_bit_depth(source) {
             TargetCodec::Hevc
@@ -38,15 +41,40 @@ impl TargetCodec {
             TargetCodec::H264 => &["h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
             TargetCodec::Hevc => &["hevc_nvenc", "hevc_qsv", "hevc_amf", "libx265"],
             TargetCodec::Vp9 => &["libvpx-vp9"],
+            TargetCodec::Gif => &["gif"],
         }
     }
 }
 
+/// A limit on the picture's size, keeping its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaxSize {
+    /// "720p": the shorter side, so tall phone video gets the same detail as wide video.
+    ShortSide(u32),
+    LongSide(u32),
+}
+
+/// How a GIF is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GifStyle {
+    pub frame_rate: u32,
+    /// From [`crate::gif_palette`].
+    pub palette: RgbaImage,
+}
+
 /// What a re-encode does to the picture and how hard it compresses.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TranscodeSettings {
     pub codec: TargetCodec,
     pub quality: VideoQuality,
+    /// Aims for this many bits a second instead of a steady quality, to hit a file size.
+    pub bit_rate: Option<u64>,
+    /// A turn on top of the source's own, before cropping.
+    pub turn: Rotation,
+    /// Pictures bigger than this (after cropping) are scaled down to it.
+    pub max_size: Option<MaxSize>,
+    /// For [`TargetCodec::Gif`].
+    pub gif: Option<GifStyle>,
     /// Of the upright picture; `None` keeps all of it. Sets the output's size: pictures
     /// cropped otherwise later are fitted inside it.
     pub crop: Option<Crop>,
@@ -62,6 +90,7 @@ pub struct VideoTranscoder {
     encoder: &'static str,
     pixel_format: &'static str,
     rotation: Rotation,
+    gif: Option<GifStyle>,
     crop: Option<Crop>,
     /// Of the output picture.
     size: (u32, u32),
@@ -78,10 +107,11 @@ impl VideoTranscoder {
         settings: &TranscodeSettings,
     ) -> Result<VideoTranscoder, MediaError> {
         let view = source.view();
-        let rotation = view.rotation();
+        let rotation = view.rotation().then(settings.turn);
         let (width, height) = upright_size(view.width(), view.height(), rotation);
         let crop = settings.crop.filter(|crop| !crop.is_full(width, height));
         let (width, height) = crop.map_or((width, height), |crop| (crop.width, crop.height));
+        let (width, height) = limited_size(width, height, settings.max_size);
         let sample_aspect_ratio = match view.sample_aspect_ratio() {
             Some((num, den)) if rotation.is_sideways() => (den, num),
             Some(ratio) => ratio,
@@ -94,7 +124,10 @@ impl VideoTranscoder {
         let mut last_error = MediaError::NoEncoder(format!("{:?}", settings.codec));
         for &encoder in settings.codec.encoders() {
             let pixel_format = pixel_format_for(encoder, high_bit_depth);
-            let options = encoder_options(encoder, settings.quality);
+            let options = match settings.bit_rate {
+                Some(bit_rate) => bit_rate_options(encoder, bit_rate),
+                None => encoder_options(encoder, settings.quality),
+            };
             let options: Vec<(&str, &str)> = options
                 .iter()
                 .map(|(key, value)| (*key, value.as_str()))
@@ -118,6 +151,7 @@ impl VideoTranscoder {
                         encoder,
                         pixel_format,
                         rotation,
+                        gif: settings.gif.clone(),
                         crop,
                         size: (width, height),
                         timebase: settings.timebase,
@@ -163,6 +197,8 @@ impl VideoTranscoder {
             Some((frame, pts)) => {
                 let raw = frame.frame_mut();
                 raw.set_pts(Some(pts));
+                // Its duration is in the source's timebase, not `pts`'s; filters set their own.
+                raw.set_duration(Ticks::ZERO);
                 if self.filter.is_none() {
                     self.filter = Some(self.build_filter(raw)?);
                 }
@@ -205,6 +241,18 @@ impl VideoTranscoder {
         while let Some(filter) = &mut self.filter
             && filter.pull(&mut self.filtered)? == Received::Output
         {
+            // `fps` restamps frames in its own timebase.
+            if let Some(timebase) = filter.sink_timebase()
+                && timebase != self.timebase
+            {
+                let pts = self
+                    .filtered
+                    .filtered_pts()
+                    .map(|pts| pts.rescale(timebase, self.timebase));
+                self.filtered.set_pts(pts);
+                let duration = self.filtered.duration().rescale(timebase, self.timebase);
+                self.filtered.set_duration(duration);
+            }
             self.filtered.clear_picture_type();
             encode(&mut self.codec, &mut self.pending, Some(&self.filtered))?;
             self.filtered.unref();
@@ -249,8 +297,25 @@ impl VideoTranscoder {
                  force_divisible_by=2,pad={width}:{height}:-1:-1:color=black,"
             ));
         }
-        chain.push_str(&format!("format=pix_fmts={}", self.pixel_format));
-        FilterGraph::new(FilterMedia::Video, &source_args, &chain)
+        let Some(gif) = &self.gif else {
+            chain.push_str(&format!("format=pix_fmts={}", self.pixel_format));
+            return FilterGraph::new(FilterMedia::Video, &source_args, &chain);
+        };
+        let palette = &gif.palette;
+        let description = format!(
+            "[in]{chain}fps={}[picture];[picture][side]paletteuse=dither=sierra2_4a",
+            gif.frame_rate.max(1)
+        );
+        let side_args = format!(
+            "video_size={}x{}:pix_fmt=rgba:time_base=1/1:pixel_aspect=1/1",
+            palette.width, palette.height
+        );
+        let mut graph = FilterGraph::with_side_input(&source_args, &side_args, &description)?;
+        let mut palette_frame = Frame::rgba(palette.width, palette.height, &palette.pixels)?;
+        palette_frame.set_pts(Some(Ticks::ZERO));
+        graph.push_side(Some(&palette_frame))?;
+        graph.push_side(None)?;
+        Ok(graph)
     }
 }
 
@@ -278,6 +343,25 @@ fn upright_size(width: u32, height: u32, rotation: Rotation) -> (u32, u32) {
     }
 }
 
+/// `width` × `height` scaled down to fit `limit` if bigger, keeping its shape; even sides.
+fn limited_size(width: u32, height: u32, limit: Option<MaxSize>) -> (u32, u32) {
+    let side = match limit {
+        Some(MaxSize::ShortSide(max)) => (width.min(height), max),
+        Some(MaxSize::LongSide(max)) => (width.max(height), max),
+        None => return (width, height),
+    };
+    let (current, max) = side;
+    if current <= max || max == 0 {
+        return (width, height);
+    }
+    let even = |value: u32| {
+        let scaled =
+            (u64::from(value) * u64::from(max) + u64::from(current) / 2) / u64::from(current);
+        u32::try_from(scaled.div_ceil(2).max(1) * 2).unwrap_or(u32::MAX)
+    };
+    (even(width), even(height))
+}
+
 fn is_high_bit_depth(source: &StreamParams) -> bool {
     let view = source.view();
     view.bits_per_raw_sample().is_some_and(|bits| bits > 8)
@@ -287,6 +371,9 @@ fn is_high_bit_depth(source: &StreamParams) -> bool {
 }
 
 fn pixel_format_for(encoder: &str, high_bit_depth: bool) -> &'static str {
+    if encoder == "gif" {
+        return "pal8";
+    }
     match (encoder.starts_with("lib"), high_bit_depth) {
         (true, false) => "yuv420p",
         (true, true) => "yuv420p10le",
@@ -342,7 +429,59 @@ fn encoder_options(encoder: &str, quality: VideoQuality) -> Vec<(&'static str, S
     }
 }
 
+/// Average-bit-rate settings per encoder, for a file of about a given size.
+fn bit_rate_options(encoder: &str, bit_rate: u64) -> Vec<(&'static str, String)> {
+    let mut options = vec![
+        ("b", bit_rate.to_string()),
+        ("maxrate", (bit_rate * 3 / 2).to_string()),
+        ("bufsize", (bit_rate * 2).to_string()),
+    ];
+    match encoder {
+        "libx264" => options.push(("preset", "medium".into())),
+        "libx265" => {
+            options.push(("preset", "medium".into()));
+            options.push((
+                "x265-params",
+                format!("log-level=error:pools={}", encoder_threads()),
+            ));
+        }
+        "libvpx-vp9" => {
+            options.push(("row-mt", "1".into()));
+            options.push(("cpu-used", "4".into()));
+        }
+        name if name.ends_with("_nvenc") => {
+            options.push(("preset", "p5".into()));
+            options.push(("rc", "vbr".into()));
+        }
+        name if name.ends_with("_qsv") => options.push(("preset", "medium".into())),
+        name if name.ends_with("_amf") => options.push(("rc", "vbr_peak".into())),
+        _ => {}
+    }
+    options
+}
+
 /// Half the cores, so a re-encode leaves the machine (and playback) responsive.
 fn encoder_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |cores| (cores.get() / 2).max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MaxSize, limited_size};
+
+    #[test]
+    fn a_size_limit_scales_down_keeping_the_shape_and_even_sides() {
+        let p720 = Some(MaxSize::ShortSide(720));
+        assert_eq!(limited_size(1920, 1080, p720), (1280, 720));
+        assert_eq!(limited_size(1080, 1920, p720), (720, 1280));
+        assert_eq!(limited_size(640, 360, p720), (640, 360));
+        assert_eq!(
+            limited_size(1080, 1920, Some(MaxSize::LongSide(480))),
+            (270, 480)
+        );
+        assert_eq!(
+            limited_size(1000, 563, Some(MaxSize::LongSide(480))),
+            (480, 270)
+        );
+    }
 }

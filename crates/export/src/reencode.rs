@@ -2,8 +2,8 @@
 
 use cut::{StreamIndex, Ticks, Timebase};
 use media::{
-    AudioDecoder, AudioEffects, AudioEncoder, AudioFrame, AudioTarget, Demuxer, Muxer, Packet,
-    SampleConverter,
+    AudioDecoder, AudioEffects, AudioEncoder, AudioFrame, AudioTarget, Decibels, Demuxer, Muxer,
+    Packet, SampleConverter,
 };
 
 use crate::ExportError;
@@ -23,6 +23,8 @@ pub(crate) struct Reencode {
     encoder: AudioEncoder,
     sample_rate: i64,
     next_sample: Option<i64>,
+    /// Loudness normalization, for the whole track.
+    pub gain: Decibels,
 }
 
 impl Reencode {
@@ -62,6 +64,7 @@ impl Reencode {
             sample_rate: i64::from(encoder.target().sample_rate.max(1)),
             encoder,
             next_sample: None,
+            gain: Decibels(0),
         })
     }
 
@@ -70,6 +73,7 @@ impl Reencode {
         let effects = AudioEffects {
             trim: Some(piece.range()),
             speed: piece.speed,
+            gain: self.gain,
             ..AudioEffects::default()
         };
         let params = demuxer.stream_params(self.input)?;

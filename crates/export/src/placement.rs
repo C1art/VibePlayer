@@ -1,5 +1,5 @@
 use cut::{Crop, CutPlan, StreamIndex, Ticks, Timebase};
-use media::{LevelSpan, Packet, Speed};
+use media::{LevelSpan, Packet, Sound, Speed};
 
 use crate::job::AudioSpan;
 
@@ -31,12 +31,13 @@ impl Placement<'_> {
                     to: span.end.rescale(timebase, Timebase::MICROS),
                     gain: edit.gain,
                     equalizer: edit.equalizer,
+                    sound: edit.sound,
                 }
             })
             .collect();
-        let changed = spans
-            .iter()
-            .any(|span| span.gain.0 != 0 || !span.equalizer.is_flat());
+        let changed = spans.iter().any(|span| {
+            span.gain.0 != 0 || !span.equalizer.is_flat() || span.sound == Sound::Muted
+        });
         if changed { spans } else { Vec::new() }
     }
 

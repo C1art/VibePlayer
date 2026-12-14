@@ -80,6 +80,7 @@ fn export(
         }]],
         audio,
         quality: cut::VideoQuality::default(),
+        options: export::OutputOptions::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {})
 }

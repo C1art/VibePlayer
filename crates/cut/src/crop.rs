@@ -55,6 +55,29 @@ impl Crop {
         }
     }
 
+    /// The same part of a picture `height` pixels tall once it is turned a quarter clockwise.
+    pub fn turned_clockwise(self, height: u32) -> Crop {
+        Crop {
+            x: height.saturating_sub(self.y + self.height),
+            y: self.x,
+            width: self.height,
+            height: self.width,
+        }
+    }
+
+    /// The same part of a picture `from` pixels in size shown at `to` pixels instead.
+    pub fn scaled(self, from: (u32, u32), to: (u32, u32)) -> Crop {
+        let scale = |value: u32, from: u32, to: u32| {
+            u32::try_from(u64::from(value) * u64::from(to) / u64::from(from.max(1))).unwrap_or(0)
+        };
+        Crop {
+            x: scale(self.x, from.0, to.0),
+            y: scale(self.y, from.1, to.1),
+            width: scale(self.width, from.0, to.0).max(1),
+            height: scale(self.height, from.1, to.1).max(1),
+        }
+    }
+
     pub fn is_full(&self, width: u32, height: u32) -> bool {
         *self == Crop::full(width, height).fitted(width, height)
     }
@@ -108,6 +131,32 @@ impl Crop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crop_turns_with_its_picture() {
+        // The top-left 40×20 of a 100×60 picture is its top-right 20×40 once turned.
+        let corner = Crop {
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 20,
+        };
+        let turned = corner.turned_clockwise(60);
+        assert_eq!(
+            turned,
+            Crop {
+                x: 40,
+                y: 0,
+                width: 20,
+                height: 40,
+            }
+        );
+        let back = turned
+            .turned_clockwise(100)
+            .turned_clockwise(60)
+            .turned_clockwise(100);
+        assert_eq!(back, corner);
+    }
 
     #[test]
     fn crops_are_kept_even_inside_the_picture_and_not_too_small() {

@@ -13,12 +13,21 @@ pub enum TrackKeep {
     Remove,
 }
 
+/// Whether a kept track is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sound {
+    #[default]
+    On,
+    Muted,
+}
+
 /// The edit to one audio track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TrackEdit {
     pub gain: Decibels,
     pub equalizer: Equalizer,
     pub keep: TrackKeep,
+    pub sound: Sound,
 }
 
 impl TrackEdit {
@@ -28,7 +37,8 @@ impl TrackEdit {
 
     /// Kept, but with gain or EQ that only a re-encode can apply.
     pub fn reencodes(&self) -> bool {
-        !self.is_removed() && (self.gain.0 != 0 || !self.equalizer.is_flat())
+        !self.is_removed()
+            && (self.gain.0 != 0 || !self.equalizer.is_flat() || self.sound == Sound::Muted)
     }
 }
 

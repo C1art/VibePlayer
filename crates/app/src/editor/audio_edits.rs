@@ -2,8 +2,7 @@
 //! merged for the whole clip, the track in view, and its waveform.
 
 use cut::StreamIndex;
-use library::TrackSession;
-use media::{AudioEdits, Decibels, Equalizer, TrackEdit, TrackKeep};
+use media::{AudioEdits, TrackEdit, TrackKeep};
 use playback::AudioSelection;
 
 use super::Editor;
@@ -20,11 +19,6 @@ impl Editor {
         edits
     }
 
-    /// Which tracks are removed and whether the rest are merged, for the whole clip.
-    pub fn track_changes(&self) -> &AudioEdits {
-        &self.state.tracks
-    }
-
     pub fn audio_streams(&self) -> &[StreamIndex] {
         &self.audio_streams
     }
@@ -35,6 +29,37 @@ impl Editor {
             .iter()
             .zip(&self.audio_labels)
             .map(|(stream, (short, full))| (*stream, short.as_str(), full.as_str()))
+    }
+
+    /// The tracks the export keeps.
+    pub fn kept_tracks(&self) -> Vec<StreamIndex> {
+        self.audio_streams
+            .iter()
+            .copied()
+            .filter(|stream| !self.state.tracks.get(*stream).is_removed())
+            .collect()
+    }
+
+    pub fn track_kept(&self, stream: StreamIndex) -> bool {
+        !self.state.tracks.get(stream).is_removed()
+    }
+
+    /// Keeps a track in the export or leaves it out.
+    pub fn set_track_kept(&mut self, stream: StreamIndex, kept: bool) {
+        let keep = if kept {
+            TrackKeep::Keep
+        } else {
+            TrackKeep::Remove
+        };
+        self.state.tracks.set(
+            stream,
+            TrackEdit {
+                keep,
+                ..TrackEdit::default()
+            },
+        );
+        self.result = None;
+        self.waveform_view_stale = true;
     }
 
     pub fn audio_view(&self) -> AudioSelection {
@@ -71,16 +96,6 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// Some kept piece changes the level or EQ of a viewed track.
-    pub fn viewed_level_changes(&self) -> bool {
-        let viewed = self.viewed_tracks();
-        self.any_kept(|piece| {
-            viewed
-                .iter()
-                .any(|stream| piece.audio.get(*stream).reencodes())
-        })
-    }
-
     /// The viewed tracks have different edits, so the controls show only the first's.
     pub fn viewed_edits_differ(&self) -> bool {
         let mut edits = self.viewed_tracks().into_iter().map(|s| self.track_edit(s));
@@ -113,9 +128,9 @@ impl Editor {
         self.waveform_view_stale = true;
     }
 
-    /// The tracks in view are rewritten on export even unchanged, losslessly (FLAC).
+    /// A kept track is rewritten on export even unchanged, losslessly (FLAC).
     pub fn rewrites_losslessly(&self) -> bool {
-        self.viewed_tracks()
+        self.kept_tracks()
             .iter()
             .any(|stream| self.lossless_rewrites.contains(stream))
     }
@@ -166,23 +181,6 @@ impl Editor {
 
     pub fn keyframes_complete(&self) -> bool {
         self.index.is_complete()
-    }
-}
-
-pub(super) fn track_edit(track: &TrackSession) -> TrackEdit {
-    let [bass, mid, treble] = track.equalizer;
-    TrackEdit {
-        gain: Decibels(track.gain),
-        equalizer: Equalizer {
-            bass: Decibels(bass),
-            mid: Decibels(mid),
-            treble: Decibels(treble),
-        },
-        keep: if track.remove {
-            TrackKeep::Remove
-        } else {
-            TrackKeep::Keep
-        },
     }
 }
 

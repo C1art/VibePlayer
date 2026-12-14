@@ -143,6 +143,81 @@ impl OutputContext {
         }
     }
 
+    /// Whether this format can carry `input`'s `source` stream as it is. Formats that can't
+    /// say are given the benefit of the doubt.
+    pub fn can_hold(&self, input: &InputContext, source: StreamIndex) -> bool {
+        let Some(stream) = input.raw_stream(source) else {
+            return false;
+        };
+        // SAFETY: the stream and its parameters are valid; the output format is static.
+        let answer = unsafe {
+            sys::avformat_query_codec(
+                self.raw().oformat,
+                (*(*stream).codecpar).codec_id,
+                sys::FF_COMPLIANCE_NORMAL as std::ffi::c_int,
+            )
+        };
+        answer != 0
+    }
+
+    /// Tags `stream` to be shown turned `degrees` clockwise; 0 removes the tag.
+    pub fn set_rotation(&mut self, stream: StreamIndex, degrees: f64) -> Result<(), MediaError> {
+        let stream = self.output_stream(stream)?;
+        let kind = sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX;
+        // SAFETY: the stream's parameters are ours to modify before the header is written; the
+        // new side data is allocated by FFmpeg with room for the nine `i32`s of a matrix.
+        unsafe {
+            let params = &mut *(*stream).codecpar;
+            sys::av_packet_side_data_remove(
+                params.coded_side_data,
+                &mut params.nb_coded_side_data,
+                kind,
+            );
+            if degrees != 0.0 {
+                let entry = sys::av_packet_side_data_new(
+                    &mut params.coded_side_data,
+                    &mut params.nb_coded_side_data,
+                    kind,
+                    9 * size_of::<i32>(),
+                    0,
+                );
+                let entry = entry.as_mut().ok_or(MediaError::OutOfMemory)?;
+                sys::av_display_rotation_set(entry.data.cast::<i32>(), degrees);
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops every tag of `stream` but its language.
+    pub fn keep_only_language(&mut self, stream: StreamIndex) -> Result<(), MediaError> {
+        let stream = self.output_stream(stream)?;
+        // SAFETY: the stream's metadata is ours to replace before the header is written; the
+        // language is read out before the dictionary is freed.
+        unsafe {
+            let language = dict::get((*stream).metadata, c"language");
+            sys::av_dict_free(&mut (*stream).metadata);
+            if let Some(language) = language {
+                let language = c_string(&language)?;
+                sys::av_dict_set(
+                    &mut (*stream).metadata,
+                    c"language".as_ptr(),
+                    language.as_ptr(),
+                    0,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn output_stream(&mut self, stream: StreamIndex) -> Result<*mut sys::AVStream, MediaError> {
+        let raw = self.raw();
+        if stream.0 >= raw.nb_streams as usize {
+            return Err(MediaError::NoSuchStream(stream));
+        }
+        // SAFETY: `streams` holds `nb_streams` valid stream pointers.
+        Ok(unsafe { *raw.streams.add(stream.0) })
+    }
+
     pub fn copy_metadata_from(&mut self, input: &InputContext) {
         let source = input.metadata_ptr();
         // SAFETY: both dictionaries are valid; the output's metadata is ours to modify.

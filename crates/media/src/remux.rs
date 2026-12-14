@@ -3,7 +3,7 @@ use std::path::Path;
 use cut::{StreamIndex, Timebase};
 
 use crate::ffi::{CodecContext, OutputContext, Packet, Received, StreamParams};
-use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, VideoTranscoder};
+use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, Rotation, VideoTranscoder};
 
 /// Writes a new file from copied and re-encoded streams.
 pub struct Muxer {
@@ -53,6 +53,26 @@ impl Muxer {
     ) -> Result<StreamIndex, MediaError> {
         self.output
             .add_encoded_stream(transcoder.codec_mut(), demuxer.input(), source)
+    }
+
+    /// Whether the container can carry `source` copied as it is.
+    pub fn can_hold(&self, demuxer: &Demuxer, source: StreamIndex) -> bool {
+        self.output.can_hold(demuxer.input(), source)
+    }
+
+    /// Tags a copied video stream to be shown turned by `rotation`.
+    pub fn set_rotation(
+        &mut self,
+        stream: StreamIndex,
+        rotation: Rotation,
+    ) -> Result<(), MediaError> {
+        self.output
+            .set_rotation(stream, rotation.clockwise_degrees())
+    }
+
+    /// Drops every tag of an output stream but its language.
+    pub fn keep_only_language(&mut self, stream: StreamIndex) -> Result<(), MediaError> {
+        self.output.keep_only_language(stream)
     }
 
     pub fn copy_metadata(&mut self, demuxer: &Demuxer) {

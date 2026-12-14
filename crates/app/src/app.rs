@@ -50,8 +50,11 @@ pub struct VibePlayerApp {
     pub(crate) scroll_accumulator: f32,
     pub(crate) subtitles: SubtitleOverlay,
     pub(crate) open_dialog: Option<PendingDialog>,
-    /// Choosing the folder exports go to, from the settings.
-    folder_dialog: Option<PendingDialog>,
+    /// Choosing the folder exports or snapshots go to, from the settings.
+    folder_dialog: Option<(crate::settings_window::FolderKind, PendingDialog)>,
+    pub(crate) snapshots: crate::snapshot::Snapshots,
+    /// The turn the renderer was last given for the editor's preview.
+    applied_turn: media::Rotation,
     pub(crate) media_controls: MediaControls,
     taskbar: Taskbar,
     /// How decoded pictures can stay on the renderer's GPU, where supported.
@@ -105,6 +108,8 @@ impl VibePlayerApp {
             subtitles: SubtitleOverlay::default(),
             open_dialog: None,
             folder_dialog: None,
+            snapshots: Default::default(),
+            applied_turn: media::Rotation::None,
             media_controls: MediaControls::new(creation),
             taskbar: Taskbar::new(&creation.egui_ctx),
             gpu_sharing: creation
@@ -378,15 +383,28 @@ impl eframe::App for VibePlayerApp {
                 actions.push(Action::Open(path));
             }
         }
-        if let Some(dialog) = &self.folder_dialog
+        if let Some((kind, dialog)) = &self.folder_dialog
             && let Some(choice) = dialog.poll()
         {
+            let kind = *kind;
             self.folder_dialog = None;
             if let Some(folder) = choice {
-                self.settings.editor.export_folder = Some(folder);
+                match kind {
+                    crate::settings_window::FolderKind::Exports => {
+                        self.settings.editor.export_folder = Some(folder);
+                    }
+                    crate::settings_window::FolderKind::Snapshots => {
+                        self.settings.snapshot_folder = Some(folder);
+                    }
+                }
                 self.save_settings();
             }
         }
+        self.poll_snapshot();
+        if self.snapshots.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.follow_editor_turn();
         self.fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
         self.window.observe(&ctx);
         actions.extend(shortcuts::read(
@@ -517,6 +535,20 @@ impl eframe::App for VibePlayerApp {
 }
 
 impl VibePlayerApp {
+    /// Gives the renderer the editor's turn, and takes it back when the editor closes.
+    fn follow_editor_turn(&mut self) {
+        let turn = self
+            .editor
+            .as_ref()
+            .map_or(media::Rotation::None, Editor::turn);
+        if turn != self.applied_turn
+            && let Some(render_state) = &self.render_state
+        {
+            video_view::set_turn(render_state, turn);
+            self.applied_turn = turn;
+        }
+    }
+
     /// Draws the video, subtitles and controls. Returns whether the pointer is over controls.
     fn show_player(&mut self, ui: &mut egui::Ui, area: Rect, actions: &mut Vec<Action>) -> bool {
         let ctx = ui.ctx().clone();
@@ -528,17 +560,17 @@ impl VibePlayerApp {
             return false;
         };
         // Only the picture takes clicks: blank parts of the panels below must not toggle play.
-        let panel_height = if self.editor.is_some() {
-            editor::height(area.width())
-        } else if visible {
-            controls::HEIGHT
-        } else {
-            0.0
+        let editor_layout = self.editor.as_ref().map(|_| editor::layout(area));
+        let clickable = match editor_layout {
+            Some(layout) => layout.video,
+            None => {
+                let panel_height = if visible { controls::HEIGHT } else { 0.0 };
+                Rect::from_min_max(
+                    area.min,
+                    egui::pos2(area.right(), (area.bottom() - panel_height).max(area.top())),
+                )
+            }
         };
-        let clickable = Rect::from_min_max(
-            area.min,
-            egui::pos2(area.right(), (area.bottom() - panel_height).max(area.top())),
-        );
         let response = ui.interact(clickable, egui::Id::unique("video area"), Sense::click());
         if response.double_clicked() {
             actions.push(Action::ToggleFullscreen);
@@ -558,22 +590,13 @@ impl VibePlayerApp {
             return false;
         };
         let full_area = area;
-        // Room around the picture for the crop handles.
-        let area = if self.editor.is_some() {
-            Rect::from_min_max(
-                area.min + egui::vec2(0.0, 12.0),
-                egui::pos2(
-                    area.right(),
-                    area.bottom() - editor::height(area.width()) - 12.0,
-                ),
-            )
-        } else {
-            area
-        };
-        let video_rect = session
-            .player
-            .current_frame()
-            .map(|frame| video_view::fit(area, frame.display_aspect()));
+        let area = editor_layout.map_or(area, |layout| layout.video);
+        // The editor's turn shows in the preview before it is exported.
+        let sideways = self.applied_turn.is_sideways();
+        let video_rect = session.player.current_frame().map(|frame| {
+            let aspect = frame.display_aspect();
+            video_view::fit(area, if sideways { 1.0 / aspect } else { aspect })
+        });
         if let Some(rect) = video_rect {
             video_view::paint(ui, rect);
             if let Some(editor) = &mut self.editor {

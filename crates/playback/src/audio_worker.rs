@@ -168,6 +168,7 @@ impl Worker {
                 speed,
                 gain: edit.gain,
                 equalizer: edit.equalizer,
+                sound: edit.sound,
                 ..AudioEffects::default()
             };
             track.decoder =
@@ -278,6 +279,7 @@ impl Worker {
             speed,
             gain: edit.gain,
             equalizer: edit.equalizer,
+            sound: edit.sound,
             ..AudioEffects::default()
         });
         loop {

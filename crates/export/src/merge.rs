@@ -2,8 +2,8 @@
 
 use cut::{SampleRate, StreamIndex, Ticks, Timebase};
 use media::{
-    AudioDecoder, AudioEdits, AudioEffects, AudioEncoder, AudioMixer, AudioTarget, Demuxer,
-    MediaInfo, Muxer, Packet, SampleConverter, Speed, StreamDetails, StreamKind,
+    AudioDecoder, AudioEdits, AudioEffects, AudioEncoder, AudioMixer, AudioTarget, Decibels,
+    Demuxer, MediaInfo, Muxer, Packet, SampleConverter, Speed, StreamDetails, StreamKind,
 };
 
 use crate::ExportError;
@@ -30,6 +30,8 @@ pub(crate) struct MergedAudio {
     next_sample: Option<i64>,
     /// The current piece's; the mixer lines tracks up by media time.
     speed: Speed,
+    /// Each input's loudness normalization.
+    pub gains: Vec<Decibels>,
 }
 
 impl MergedAudio {
@@ -101,6 +103,7 @@ impl MergedAudio {
             encoder,
             next_sample: None,
             speed: Speed::NORMAL,
+            gains: Vec::new(),
         })
     }
 
@@ -112,10 +115,11 @@ impl MergedAudio {
     pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
         self.decoders.clear();
         self.speed = piece.speed;
-        for stream in &self.inputs {
+        for (slot, stream) in self.inputs.iter().enumerate() {
             let effects = AudioEffects {
                 trim: Some(piece.range()),
                 speed: piece.speed,
+                gain: self.gains.get(slot).copied().unwrap_or_default(),
                 ..AudioEffects::default()
             };
             let params = demuxer.stream_params(*stream)?;

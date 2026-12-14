@@ -7,6 +7,7 @@ use playback::SeekMode;
 use crate::app::{VibePlayerApp, unix_now};
 use crate::editor::{Editor, EditorAction};
 use crate::os;
+use crate::snapshot::SnapshotRequest;
 
 impl VibePlayerApp {
     /// Says so and returns `true` while an export runs, which closing the editor would cancel.
@@ -66,7 +67,7 @@ impl VibePlayerApp {
     }
 
     /// The time of the frame on screen, where a cut at the playhead goes.
-    fn playhead(&self) -> Option<Ticks> {
+    pub(crate) fn playhead(&self) -> Option<Ticks> {
         let player = &self.session.as_ref()?.player;
         Some(
             player
@@ -200,6 +201,8 @@ impl VibePlayerApp {
             }
             EditorAction::ShowInFolder(path) => os::show_in_folder(&path),
             EditorAction::Split => self.split_here(),
+            EditorAction::SetPoint { start } => self.set_trim_point(start),
+            EditorAction::Snapshot => self.take_snapshot(),
             EditorAction::Undo => self.step_history(false),
             EditorAction::Redo => self.step_history(true),
             EditorAction::TogglePiece => self.toggle_piece_here(),
@@ -235,6 +238,53 @@ impl VibePlayerApp {
 }
 
 impl VibePlayerApp {
+    /// Saves the frame on screen as a picture; in the editor, turned and cropped as exported.
+    pub(crate) fn take_snapshot(&mut self) {
+        let Some(at) = self.playhead() else {
+            return;
+        };
+        let Some(opened) = self.session.as_ref().and_then(|s| s.player.opened()) else {
+            return;
+        };
+        if opened.video.is_none() {
+            self.osd.show("There's no picture to save");
+            return;
+        }
+        if self.snapshots.is_busy() {
+            return;
+        }
+        let source = opened.info.path.clone();
+        let (turn, crop) = match &self.editor {
+            Some(editor) => (editor.turn(), editor.crop().zip(editor.frame_size())),
+            None => (media::Rotation::None, None),
+        };
+        self.snapshots.start(SnapshotRequest {
+            source,
+            at,
+            turn,
+            crop,
+            folder: self.settings.snapshot_folder.clone(),
+        });
+        self.osd.show("Saving the frame…");
+    }
+
+    pub(crate) fn poll_snapshot(&mut self) {
+        match self.snapshots.poll() {
+            Some(Ok(path)) => {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.osd.show(format!("Saved {name}"));
+            }
+            Some(Err(error)) => {
+                library::log::error(format!("snapshot failed: {error}"));
+                self.osd.show("Couldn't save the frame");
+            }
+            None => {}
+        }
+    }
+
     /// A selection preview pauses at the out point.
     pub(crate) fn end_preview(&mut self) {
         let (Some(editor), Some(session)) = (&mut self.editor, &mut self.session) else {

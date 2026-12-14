@@ -89,6 +89,43 @@ impl Frame {
         Ok(frame)
     }
 
+    /// Packed RGBA holding a copy of `pixels`, whose rows are tightly packed.
+    pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Frame, MediaError> {
+        let row = width as usize * 4;
+        if width == 0 || height == 0 || pixels.len() < row * height as usize {
+            return Err(MediaError::Unsupported(
+                "picture smaller than its size".into(),
+            ));
+        }
+        let frame = Frame::new()?;
+        let raw = frame.ptr.as_ptr();
+        // SAFETY: the frame is freshly allocated and only reached through `raw`. Size and
+        // format are set before av_frame_get_buffer, which allocates `height` rows of at least
+        // `row` bytes each, `linesize[0]` apart; each row copies `row` bytes from `pixels`,
+        // whose length was checked above.
+        unsafe {
+            (*raw).format = sys::AVPixelFormat::AV_PIX_FMT_RGBA as c_int;
+            (*raw).width = c_int::try_from(width).unwrap_or(c_int::MAX);
+            (*raw).height = c_int::try_from(height).unwrap_or(c_int::MAX);
+            check(sys::av_frame_get_buffer(raw, 0), "av_frame_get_buffer")?;
+            let stride = usize::try_from((*raw).linesize[0]).unwrap_or(row);
+            for (index, line) in pixels.chunks_exact(row).take(height as usize).enumerate() {
+                std::ptr::copy_nonoverlapping(
+                    line.as_ptr(),
+                    (*raw).data[0].add(index * stride),
+                    row,
+                );
+            }
+        }
+        Ok(frame)
+    }
+
+    /// A value filters attached to the frame, e.g. `lavfi.r128.I`.
+    pub fn metadata(&self, key: &std::ffi::CStr) -> Option<String> {
+        // SAFETY: the frame's metadata is null or a valid dictionary it owns.
+        unsafe { super::dict::get(self.raw().metadata, key) }
+    }
+
     pub(super) fn as_ptr(&self) -> *const sys::AVFrame {
         self.ptr.as_ptr()
     }
@@ -165,6 +202,11 @@ impl Frame {
 
     pub fn duration(&self) -> Ticks {
         Ticks(self.raw().duration.max(0))
+    }
+
+    pub fn set_duration(&mut self, duration: Ticks) {
+        // SAFETY: `&mut self` is the only reference to the frame.
+        unsafe { self.ptr.as_mut() }.duration = duration.0;
     }
 
     pub fn sample_count(&self) -> usize {

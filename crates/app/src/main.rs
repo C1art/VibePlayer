@@ -13,6 +13,7 @@ mod icons;
 mod info_panel;
 mod os;
 mod osd;
+mod pickers;
 mod recent_posters;
 mod seek_bar;
 mod session;
@@ -21,6 +22,7 @@ mod shortcut_help;
 mod shortcuts;
 #[cfg(test)]
 mod smoke_tests;
+mod snapshot;
 mod subtitles;
 mod theme;
 mod updates;

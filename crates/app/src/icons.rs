@@ -29,6 +29,14 @@ pub enum Icon {
     Music,
     Undo,
     Redo,
+    /// An arrow pointing left: going back.
+    Back,
+    Camera,
+    RotateLeft,
+    RotateRight,
+    Magnet,
+    /// An arrow rising out of a tray.
+    Export,
 }
 
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -207,6 +215,69 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ],
                 stroke,
             ));
+        }
+        Icon::Back => {
+            painter.line_segment([p(0.7, 0.0), p(-0.6, 0.0)], stroke);
+            painter.line_segment([p(-0.6, 0.0), p(-0.15, -0.45)], stroke);
+            painter.line_segment([p(-0.6, 0.0), p(-0.15, 0.45)], stroke);
+        }
+        Icon::Camera => {
+            painter.rect_stroke(
+                Rect::from_center_size(p(0.0, 0.12), vec2(1.65 * s, 1.15 * s)),
+                s * 0.18,
+                stroke,
+                eframe::egui::StrokeKind::Middle,
+            );
+            painter.circle_stroke(p(0.0, 0.14), s * 0.3, stroke);
+            painter.add(eframe::egui::Shape::line(
+                vec![
+                    p(-0.38, -0.46),
+                    p(-0.22, -0.72),
+                    p(0.22, -0.72),
+                    p(0.38, -0.46),
+                ],
+                stroke,
+            ));
+        }
+        Icon::RotateLeft | Icon::RotateRight => {
+            use std::f32::consts::PI;
+            let right = icon == Icon::RotateRight;
+            let (from, to) = if right {
+                (PI, 2.0 * PI + 0.35)
+            } else {
+                (0.0, -PI - 0.35)
+            };
+            arc(painter, p(0.0, 0.05), s * 0.6, from, to, stroke);
+            let x = if right { 0.57 } else { -0.57 };
+            triangle(
+                painter,
+                [p(x - 0.3, 0.12), p(x + 0.3, 0.12), p(x, 0.55)],
+                color,
+            );
+        }
+        Icon::Magnet => {
+            arc(
+                painter,
+                p(0.0, 0.05),
+                s * 0.5,
+                0.0,
+                std::f32::consts::PI,
+                stroke,
+            );
+            painter.line_segment([p(-0.5, 0.05), p(-0.5, -0.75)], stroke);
+            painter.line_segment([p(0.5, 0.05), p(0.5, -0.75)], stroke);
+            let tip = Stroke::new(stroke.width * 1.9, color);
+            painter.line_segment([p(-0.5, -0.45), p(-0.5, -0.78)], tip);
+            painter.line_segment([p(0.5, -0.45), p(0.5, -0.78)], tip);
+        }
+        Icon::Export => {
+            painter.add(eframe::egui::Shape::line(
+                vec![p(-0.72, 0.15), p(-0.72, 0.72), p(0.72, 0.72), p(0.72, 0.15)],
+                stroke,
+            ));
+            painter.line_segment([p(0.0, 0.38), p(0.0, -0.75)], stroke);
+            painter.line_segment([p(0.0, -0.75), p(-0.38, -0.37)], stroke);
+            painter.line_segment([p(0.0, -0.75), p(0.38, -0.37)], stroke);
         }
         Icon::Settings => {
             for tooth in 0..8 {

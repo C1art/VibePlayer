@@ -162,6 +162,7 @@ fn export_whatever_we_can(path: &Path, out_dir: &Path) {
         files: vec![vec![export::Segment::plain(plan)]],
         audio: media::AudioEdits::default(),
         quality: cut::VideoQuality::default(),
+        options: export::OutputOptions::default(),
     };
     let _ = export::run(&request, &AtomicBool::new(false), &|_| {});
     let _ = std::fs::remove_file(&output);

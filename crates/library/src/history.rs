@@ -81,6 +81,15 @@ pub struct CutSession {
     /// From before pieces had their own edits: the whole clip's speed, in percent.
     #[serde(default = "normal_speed")]
     pub speed: u16,
+    /// Clockwise quarter turns on top of the video's own.
+    #[serde(default)]
+    pub turn: u8,
+    /// Milliseconds the audio is moved later (earlier when negative) against the picture.
+    #[serde(default)]
+    pub audio_shift_ms: i32,
+    /// Every audio track brought to a common loudness.
+    #[serde(default)]
+    pub normalize: bool,
     pub saved_at: u64,
 }
 
@@ -119,6 +128,8 @@ pub struct TrackSession {
     pub equalizer: [i16; 3],
     #[serde(default)]
     pub remove: bool,
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl CutSession {
@@ -176,6 +187,7 @@ impl CutSession {
                 gain: self.gain,
                 equalizer: self.equalizer,
                 remove: self.remove_audio,
+                muted: false,
             })
             .collect()
     }

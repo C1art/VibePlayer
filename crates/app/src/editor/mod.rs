@@ -1,50 +1,46 @@
 //! The clip editor: trim and split into pieces, crop, speed, and per-track audio.
 
-mod audio_card;
 mod audio_edits;
 mod crop_overlay;
 mod edits;
 mod export;
+mod export_dialog;
+mod inspector;
+mod inspector_whole;
 mod keyframes;
+mod layout;
+mod output;
 mod panel;
 mod preview;
+mod session;
 mod state;
-mod status;
+mod summary;
 mod timeline;
-mod tool_cards;
-mod trim_card;
+mod timeline_paint;
+mod toolbar;
 mod waveform;
+mod whole;
 
 use std::path::PathBuf;
 
-use ::export::{ExportJob, ExportResult, PieceLayout};
-use cut::{Aspect, Part, Pieces, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
+use ::export::{ExportJob, ExportResult};
+use cut::{Aspect, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
 use eframe::egui;
-use library::{CutSession, EditorPreferences, PieceSession, TrackSession};
-use media::{AudioEdits, MediaInfo, Rotation, Speed, StreamKind, TrackEdit, TrackKeep};
+use library::{CutSession, EditorPreferences, ExportChoices, OutputChoice};
+use media::{AudioEdits, MediaInfo, Rotation, Speed, StreamKind};
 use playback::AudioSelection;
 
 use crate::os::PendingDialog;
 
 pub use crop_overlay::show as show_crop;
-pub use panel::{EditorAction, height, show as show_panel};
+pub use layout::layout;
+pub use panel::{EditorAction, show as show_panel};
 
-use audio_edits::track_edit;
 use keyframes::{KeyframeFinder, KeyframeIndex};
 use state::{EditState, UndoHistory};
 use waveform::Waveform;
 
 pub use state::PieceEdits;
-
-/// The editor's tools, one tab each.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tool {
-    #[default]
-    Trim,
-    Crop,
-    Speed,
-    Audio,
-}
 
 /// Editor state for the open file. Positions are microseconds from the start of the file,
 /// like the player's; cut points are converted to the primary stream's ticks for export.
@@ -64,14 +60,24 @@ pub struct Editor {
     /// The speed and audio the player was last given for the piece under the playhead.
     previewed: Option<(Speed, AudioEdits)>,
     pub aspect: Aspect,
-    /// The upright picture's size in pixels; `None` without video.
+    /// The piece (by its start) whose crop handles are up before any crop is drawn.
+    cropping: Option<Ticks>,
+    /// The upright picture's size in pixels, after the editor's turn; `None` without video.
     frame_size: Option<(u32, u32)>,
     crop_drag: Option<crop_overlay::Drag>,
     pub quality: VideoQuality,
-    pub tool: Tool,
+    /// What the export makes, as last chosen.
+    pub choices: ExportChoices,
+    /// The export window is up.
+    pub export_open: bool,
     /// The player's speed when the editor opened, given back when it closes.
     pub player_speed: Speed,
     audio_streams: Vec<StreamIndex>,
+    /// The timebase of each track in `audio_streams`.
+    audio_timebases: Vec<Timebase>,
+    /// The codec of each track in `audio_streams`, for naming an audio-only export.
+    audio_codecs: Vec<String>,
+    has_subtitles: bool,
     /// Tracks the export always rewrites, losslessly (a raw FLAC file's).
     lossless_rewrites: Vec<StreamIndex>,
     /// What to call each track in `audio_streams`: a short name and a full description.
@@ -135,15 +141,30 @@ impl Editor {
             selected_split: None,
             previewed: None,
             aspect: Aspect::Free,
+            cropping: None,
             frame_size,
             crop_drag: None,
             quality: preferences.video_quality,
-            tool: Tool::Trim,
+            // Each file starts as a video; the rest of the choices carry over.
+            choices: ExportChoices {
+                kind: OutputChoice::Video,
+                ..preferences.export.clone()
+            },
+            export_open: false,
             player_speed: Speed::NORMAL,
             audio_streams: info
                 .streams_of(StreamKind::Audio)
                 .map(|stream| stream.index)
                 .collect(),
+            audio_timebases: info
+                .streams_of(StreamKind::Audio)
+                .map(|stream| stream.timebase.unwrap_or(Timebase::MICROS))
+                .collect(),
+            audio_codecs: info
+                .streams_of(StreamKind::Audio)
+                .map(|stream| stream.codec.clone())
+                .collect(),
+            has_subtitles: info.streams_of(StreamKind::Subtitle).next().is_some(),
             lossless_rewrites: info
                 .streams_of(StreamKind::Audio)
                 .filter(|stream| ::export::rewritten_losslessly(info, stream))
@@ -185,68 +206,10 @@ impl Editor {
             save_dialog: None,
         };
         if let Some(session) = session.filter(|s| s.timebase == timebase) {
-            editor.state = editor.restored(session);
+            editor.restore(session);
             editor.history = UndoHistory::new(&editor.state);
         }
         Some(editor)
-    }
-
-    /// The state saved in `session`, kept to what fits this file.
-    fn restored(&self, session: &CutSession) -> EditState {
-        let start = self
-            .to_position(session.start)
-            .clamp(Ticks::ZERO, self.duration);
-        let end = self.to_position(session.end).clamp(start, self.duration);
-        let streams: Vec<usize> = self.audio_streams.iter().map(|s| s.0).collect();
-        let mut tracks = AudioEdits::default();
-        for stream in session.removed_tracks(&streams) {
-            let stream = StreamIndex(stream);
-            if self.audio_streams.contains(&stream) {
-                let removed = TrackEdit {
-                    keep: TrackKeep::Remove,
-                    ..TrackEdit::default()
-                };
-                tracks.set(stream, removed);
-            }
-        }
-        if session.merge_audio {
-            tracks.output = media::TrackOutput::Merged;
-        }
-        let parts = session
-            .piece_sessions(&streams)
-            .iter()
-            .map(|piece| Part {
-                kept: piece.kept,
-                edits: self.piece_edits(piece),
-            })
-            .collect();
-        let splits = session.splits.iter().map(|&s| self.to_position(s));
-        EditState {
-            start,
-            end,
-            pieces: Pieces::from_parts(splits.collect(), parts),
-            layout: if session.separate_files {
-                PieceLayout::Separate
-            } else {
-                PieceLayout::Joined
-            },
-            tracks,
-        }
-    }
-
-    fn piece_edits(&self, piece: &PieceSession) -> PieceEdits {
-        let mut audio = AudioEdits::default();
-        for track in &piece.tracks {
-            let stream = StreamIndex(track.stream);
-            if self.audio_streams.contains(&stream) {
-                audio.set(stream, track_edit(track));
-            }
-        }
-        PieceEdits {
-            crop: self.fitted_crop(piece.crop),
-            speed: Speed::from_percent(piece.speed),
-            audio,
-        }
     }
 
     pub fn is_audio_only(&self) -> bool {
@@ -274,6 +237,10 @@ impl Editor {
         self.split_shortcut = crate::shortcuts::label(&preferences.split_key);
         self.smart_cut = preferences.smart_cut;
         self.quality = preferences.video_quality;
+        self.choices = ExportChoices {
+            kind: self.choices.kind,
+            ..preferences.export.clone()
+        };
     }
 
     /// Carries the editor's switches over to the saved preferences, leaving the rest alone.
@@ -281,6 +248,7 @@ impl Editor {
         preferences.snap_to_keyframes = self.snap_to_keyframes;
         preferences.smart_cut = self.smart_cut;
         preferences.video_quality = self.quality;
+        preferences.export = self.choices.clone();
     }
 
     /// Whether the export will re-encode the head of the cut.
@@ -354,48 +322,6 @@ impl Editor {
         &self.source
     }
 
-    pub fn session(&self, now: u64) -> CutSession {
-        let (splits, parts) = self.state.pieces.parts();
-        let pieces = parts
-            .iter()
-            .map(|part| PieceSession {
-                kept: part.kept,
-                crop: part.edits.crop,
-                speed: part.edits.speed.percent(),
-                tracks: part
-                    .edits
-                    .audio
-                    .iter()
-                    .map(|(stream, edit)| track_session(stream, edit))
-                    .collect(),
-            })
-            .collect();
-        CutSession {
-            path: self.source.clone(),
-            timebase: self.timebase,
-            start: self.to_stream(self.state.start),
-            end: self.to_stream(self.state.end),
-            gain: 0,
-            equalizer: [0; 3],
-            remove_audio: false,
-            tracks: self
-                .state
-                .tracks
-                .iter()
-                .map(|(stream, edit)| track_session(stream, edit))
-                .collect(),
-            merge_audio: self.state.tracks.output == media::TrackOutput::Merged,
-            splits: splits.iter().map(|&split| self.to_stream(split)).collect(),
-            pieces,
-            dropped: Vec::new(),
-            first_dropped: false,
-            separate_files: self.state.layout == PieceLayout::Separate,
-            crop: None,
-            speed: Speed::NORMAL.percent(),
-            saved_at: now,
-        }
-    }
-
     /// Advances the save dialog and the running export. Returns whether anything changed.
     pub fn poll(&mut self) -> bool {
         // A change settles into an undo step once no drag is making it.
@@ -421,18 +347,5 @@ impl Editor {
         }
         changed |= self.poll_export();
         changed
-    }
-}
-
-fn track_session(stream: StreamIndex, edit: TrackEdit) -> TrackSession {
-    TrackSession {
-        stream: stream.0,
-        gain: edit.gain.0,
-        equalizer: [
-            edit.equalizer.bass.0,
-            edit.equalizer.mid.0,
-            edit.equalizer.treble.0,
-        ],
-        remove: edit.is_removed(),
     }
 }

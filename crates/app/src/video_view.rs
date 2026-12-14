@@ -44,6 +44,14 @@ pub fn follow_display(render_state: &RenderState) {
     }
 }
 
+/// Turns the video by `turn` on top of its own rotation, for the editor's preview.
+pub fn set_turn(render_state: &RenderState, turn: media::Rotation) {
+    let mut egui_renderer = render_state.renderer.write();
+    if let Some(renderer) = egui_renderer.callback_resources.get_mut::<VideoRenderer>() {
+        renderer.set_extra_turn(&render_state.queue, turn);
+    }
+}
+
 pub fn clear(render_state: &RenderState) {
     let mut egui_renderer = render_state.renderer.write();
     if let Some(renderer) = egui_renderer.callback_resources.get_mut::<VideoRenderer>() {

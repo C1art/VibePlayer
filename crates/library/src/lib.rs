@@ -2,6 +2,7 @@
 //! `%APPDATA%\VibePlayer`.
 
 mod error;
+mod export_choices;
 mod history;
 pub mod log;
 mod saver;
@@ -9,6 +10,7 @@ mod settings;
 mod store;
 
 pub use error::LibraryError;
+pub use export_choices::{ContainerChoice, ExportChoices, OutputChoice, SizeChoice};
 pub use history::{CutSession, History, PieceSession, RecentFile, ResumeEntry, TrackSession};
 pub use saver::Saver;
 pub use settings::{

@@ -66,6 +66,7 @@ fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, edits: Edits) -> Expo
         files: vec![segments.collect()],
         audio: AudioEdits::default(),
         quality: VideoQuality::High,
+        options: export::OutputOptions::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }

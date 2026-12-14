@@ -8,15 +8,18 @@ VibePlayer: a light Windows 11 video and music player in Rust with a simple, mos
 - **Editor** (via "Edit"), for one file at a time:
   - **Trim and snip:** in/out points, plus splits that cut the clip into pieces, each kept or dropped (keyframes and the audio waveform shown on the timeline, optional snapping). Kept pieces export as one file (the default) or as separate files. Optional smart cut for frame-accurate starts. Undo and redo cover every edit.
   - **Crop** to a rectangle (free or a fixed aspect) and **speed** (a multiplier, pitch kept). Both re-encode the whole video.
-  - **Audio:** per-track volume, a basic EQ, removal, and merging tracks into one.
-  - Crop, speed, volume and EQ apply to the piece under the playhead (or to all pieces at once); track removal and merging apply to the whole export. Joined pieces take the first one's frame size.
+  - **Rotate** in quarter turns, lossless (only the rotation tag changes).
+  - **Audio:** per-track volume, a basic EQ, mute, removal, merging tracks into one, loudness normalizing, and a sync offset (delay).
+  - Crop, speed, mute, volume and EQ apply to the piece under the playhead (or to all pieces at once); rotation, track removal, merging, loudness and the sync offset apply to the whole export. Joined pieces take the first one's frame size.
+  - **Export:** a video (same container, MP4, MKV or MOV), audio only (copied when it can be), or a GIF. Optional fit to a resolution or a file size (re-encodes), strip metadata, drop subtitles.
+  - **Snapshot:** save the frame under the playhead as a PNG.
   - Nothing else. EQ exists only here; the player has plain volume.
 - **Installer:** Inno Setup installer and uninstaller; registers file types so the user can choose VibePlayer to open videos.
 - **Update check:** looks for a newer GitHub release of `c1art/vibeplayer` and offers "Update", "Ask later" or "Skip this version".
 
 Priorities, in order: lightweight (fast startup, low idle CPU and memory), clean modern UI, features. When in doubt, leave it out.
 
-Out of scope: joining different files, playlists, adding or editing subtitles, effects, transitions, text, and any other editing.
+Out of scope: joining different files, playlists, adding or editing subtitles, fades, effects, transitions, text, and any other editing.
 
 ## Stack
 
@@ -77,9 +80,9 @@ After every change, in order: format, lint, test the changed crate. Test the who
 - **Color:** use the stream's own matrix, primaries, transfer and range. HDR passes through as scRGB `Rgba16Float` or is tone mapped to SDR.
 - **Subtitles:** embedded tracks only, text and bitmap. Never load, add or edit subtitle files.
 - **Export:**
-  - Video packets are copied byte-for-byte unless the user asks for crop or speed. The opt-in smart cut (H.264/HEVC) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
-  - Crop or speed re-encode the whole video (GPU encoder if one opens, else CPU) at a quality the user picks. The editor says plainly, before export, that the video will be re-encoded and why; it never re-encodes without saying so.
-  - Audio is copied unless volume, EQ, speed or merging change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
+  - Video packets are copied byte-for-byte unless the user asks for crop, speed, a smaller size or a GIF; rotation only changes the tag. The opt-in smart cut (H.264/HEVC) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
+  - Crop, speed or a smaller size re-encode the whole video (GPU encoder if one opens, else CPU) at a quality the user picks. The editor says plainly, before export, that the video will be re-encoded and why; it never re-encodes without saying so.
+  - Audio is copied unless volume, EQ, mute, speed, merging, loudness or a delay change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
   - The UI shows where each cut actually lands before export. Never move a cut point silently.
   - Keep every stream (subtitles included), metadata and chapters unless the user drops them. Rebase timestamps to zero.
   - Write to a temp file, verify by probing, then rename. Never overwrite a source.
