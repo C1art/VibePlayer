@@ -39,6 +39,8 @@ pub struct VideoRenderer {
     /// The shown frame's color description, to redo the color setup when the display changes.
     /// The shown frame's colors, peak brightness and turn, kept to redo its parameters.
     shown_color: Option<(media::ColorInfo, PlaneLayout, Option<f32>, media::Rotation)>,
+    /// A turn on top of the video's own, previewing the editor's.
+    extra_turn: media::Rotation,
     high_bit_depth: bool,
 }
 
@@ -137,6 +139,7 @@ impl VideoRenderer {
                 || target_format == wgpu::TextureFormat::Rgba16Float,
             display: None,
             shown_color: None,
+            extra_turn: media::Rotation::None,
             high_bit_depth: device
                 .features()
                 .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM),
@@ -253,8 +256,16 @@ impl VideoRenderer {
             (false, _) => Output::Gamma,
         };
         let mut params = ColorParams::new(color, layout, peak, output);
-        params.flags[2] = f32::from(rotation.quarter_turns());
+        params.flags[2] = f32::from(rotation.then(self.extra_turn).quarter_turns());
         queue.write_buffer(&self.uniforms, 0, &params.to_bytes());
+    }
+
+    /// Turns every picture by `turn` on top of its own.
+    pub fn set_extra_turn(&mut self, queue: &wgpu::Queue, turn: media::Rotation) {
+        if turn != self.extra_turn {
+            self.extra_turn = turn;
+            self.write_shown_color(queue);
+        }
     }
 
     /// Follows the display: `Some` for an HDR display behind a half-float surface, `None`
