@@ -83,4 +83,40 @@ impl CodecContext {
         }
         Ok(context)
     }
+
+    /// Opens the still-image encoder `name` (e.g. `png`) for `width` × `height` pictures in
+    /// `pixel_format`.
+    pub fn open_image_encoder(
+        name: &str,
+        width: u32,
+        height: u32,
+        pixel_format: &str,
+    ) -> Result<CodecContext, MediaError> {
+        let name_c = c_string(name)?;
+        // SAFETY: the name is NUL-terminated; returns a static codec or null.
+        let encoder = unsafe { sys::avcodec_find_encoder_by_name(name_c.as_ptr()) };
+        if encoder.is_null() {
+            return Err(MediaError::NoEncoder(name.to_owned()));
+        }
+        let format_c = c_string(pixel_format)?;
+        // SAFETY: the name is NUL-terminated.
+        let format = unsafe { sys::av_get_pix_fmt(format_c.as_ptr()) };
+        if format == sys::AVPixelFormat::AV_PIX_FMT_NONE {
+            return Err(MediaError::Unsupported(pixel_format.to_owned()));
+        }
+        let mut context = CodecContext::allocate(encoder)?;
+        let raw = context.as_mut_ptr();
+        // SAFETY: the context is unopened and exclusively ours.
+        unsafe {
+            (*raw).width = c_int::try_from(width).unwrap_or(0);
+            (*raw).height = c_int::try_from(height).unwrap_or(0);
+            (*raw).pix_fmt = format;
+            (*raw).time_base = sys::AVRational { num: 1, den: 25 };
+            check(
+                sys::avcodec_open2(raw, encoder, ptr::null_mut()),
+                "avcodec_open2",
+            )?;
+        }
+        Ok(context)
+    }
 }

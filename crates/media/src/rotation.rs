@@ -36,6 +36,26 @@ impl Rotation {
         }
     }
 
+    pub fn from_quarter_turns(turns: u8) -> Rotation {
+        match turns % 4 {
+            1 => Rotation::Clockwise90,
+            2 => Rotation::Half,
+            3 => Rotation::Clockwise270,
+            _ => Rotation::None,
+        }
+    }
+
+    /// This turn followed by `then`.
+    pub fn then(self, then: Rotation) -> Rotation {
+        Rotation::from_quarter_turns(self.quarter_turns() + then.quarter_turns())
+    }
+
+    /// The clockwise angle `av_display_rotation_set` takes for this turn; FFmpeg reads it
+    /// back as the same angle counterclockwise and negated.
+    pub fn clockwise_degrees(self) -> f64 {
+        90.0 * f64::from(self.quarter_turns())
+    }
+
     /// Whether width and height trade places on screen.
     pub fn is_sideways(self) -> bool {
         self.quarter_turns() % 2 == 1
@@ -45,6 +65,18 @@ impl Rotation {
 #[cfg(test)]
 mod tests {
     use super::Rotation;
+
+    #[test]
+    fn turns_add_up_and_round_trip_through_a_display_matrix_angle() {
+        let turned = Rotation::Clockwise90.then(Rotation::Half);
+        assert_eq!(turned, Rotation::Clockwise270);
+        assert_eq!(
+            Rotation::Clockwise270.then(Rotation::Clockwise90),
+            Rotation::None
+        );
+        let read_back = -turned.clockwise_degrees();
+        assert_eq!(Rotation::from_counterclockwise_degrees(read_back), turned);
+    }
 
     #[test]
     fn display_matrix_angles_map_to_clockwise_quarter_turns() {

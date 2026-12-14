@@ -91,6 +91,48 @@ impl ThumbnailExtractor {
         Ok(None)
     }
 
+    /// The frame shown at `at` (microseconds from the start of the file), decoded exactly
+    /// rather than the keyframe before it, scaled and turned like [`Self::extract`].
+    pub fn extract_exact(&mut self, at: Ticks) -> Result<Option<RgbaImage>, MediaError> {
+        let target = (at + self.origin).rescale(Timebase::MICROS, self.timebase);
+        // A frame stamped a hair early still counts as the one on screen.
+        let tolerance = Ticks(1_000).rescale(Timebase::MICROS, self.timebase);
+        self.demuxer.seek_stream(self.stream, target)?;
+        self.codec.flush();
+        let mut ended = false;
+        for _ in 0..20_000 {
+            if !ended {
+                if self.demuxer.read(&mut self.packet)? {
+                    if self.packet.stream_index() != self.stream {
+                        continue;
+                    }
+                    if self.codec.send_packet(Some(&self.packet)).is_err() {
+                        continue;
+                    }
+                } else {
+                    ended = true;
+                    self.codec.send_packet(None)?;
+                }
+            }
+            loop {
+                match self.codec.receive_frame(&mut self.decoded) {
+                    Ok(Received::Output) => {
+                        if self
+                            .decoded
+                            .pts()
+                            .is_none_or(|pts| pts + tolerance >= target)
+                        {
+                            return self.scale().map(Some);
+                        }
+                    }
+                    Ok(Received::Eof) => return Ok(None),
+                    Ok(Received::Again) | Err(_) => break,
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn scale(&mut self) -> Result<RgbaImage, MediaError> {
         let key = (
             self.decoded.width(),
@@ -130,23 +172,7 @@ impl ThumbnailExtractor {
                 "thumbnail filter produced nothing".into(),
             ));
         }
-        let (width, height) = (self.scaled.width(), self.scaled.height());
-        let (bytes, stride) = self
-            .scaled
-            .plane(0)
-            .ok_or_else(|| MediaError::Unsupported("thumbnail plane".into()))?;
-        let row = width as usize * 4;
-        let pixels = bytes
-            .chunks(stride)
-            .take(height as usize)
-            .flat_map(|line| &line[..row.min(line.len())])
-            .copied()
-            .collect();
-        Ok(RgbaImage {
-            width,
-            height,
-            pixels,
-        })
+        crate::still::rgba_image(&self.scaled)
     }
 }
 
