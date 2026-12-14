@@ -4,10 +4,11 @@
 use cut::{CutPlan, Ticks, Timebase};
 use media::{Chapter, Speed};
 
-pub(crate) fn chapters(chapters: &[Chapter], pieces: &[CutPlan], speed: Speed) -> Vec<Chapter> {
+/// `pieces` are the kept pieces in order, each with the speed it plays at.
+pub(crate) fn chapters(chapters: &[Chapter], pieces: &[(&CutPlan, Speed)]) -> Vec<Chapter> {
     let mut joined: Vec<Chapter> = Vec::new();
     let mut offset = Ticks::ZERO;
-    for plan in pieces {
+    for &(plan, speed) in pieces {
         for chapter in chapters {
             let (start, end) = plan.range_in(chapter.timebase);
             if chapter.end <= start || chapter.start >= end {
@@ -67,7 +68,9 @@ mod tests {
             piece(3_500, 5_000),
             piece(8_000, 9_000),
         ];
-        let placed: Vec<(i64, i64, String)> = chapters(&source, &pieces, Speed::NORMAL)
+        let timed: Vec<(&CutPlan, Speed)> =
+            pieces.iter().map(|plan| (plan, Speed::NORMAL)).collect();
+        let placed: Vec<(i64, i64, String)> = chapters(&source, &timed)
             .into_iter()
             .map(|c| (c.start.0, c.end.0, c.metadata[0].1.clone()))
             .collect();

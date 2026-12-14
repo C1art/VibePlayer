@@ -396,10 +396,13 @@ impl eframe::App for VibePlayerApp {
         ));
         self.poll_session(&ctx, frame, now);
         self.end_preview();
-        if let Some(editor) = &mut self.editor
-            && editor.poll()
-        {
-            ctx.request_repaint();
+        if let Some(editor) = &mut self.editor {
+            if let Some(session) = &mut self.session {
+                editor.follow_player(&mut session.player);
+            }
+            if editor.poll() {
+                ctx.request_repaint();
+            }
         }
 
         let area = ui.max_rect();

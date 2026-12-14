@@ -1,11 +1,11 @@
 //! The Crop and Speed tools.
 
-use cut::{Aspect, Ticks};
+use cut::Aspect;
 use eframe::egui::{self, RichText};
 use media::Speed;
 
 use super::panel::{clock, row};
-use super::{Editor, EditorAction};
+use super::{Editor, Tool};
 use crate::actions::SPEEDS;
 use crate::controls::format_speed;
 use crate::theme;
@@ -43,6 +43,7 @@ pub(super) fn crop(ui: &mut egui::Ui, editor: &mut Editor) {
             editor.set_crop(None);
             editor.aspect = Aspect::Free;
         }
+        apply_to_all(ui, editor, Tool::Crop, "Crop every piece the same");
     });
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -55,7 +56,7 @@ pub(super) fn crop(ui: &mut egui::Ui, editor: &mut Editor) {
     });
 }
 
-pub(super) fn speed(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>) {
+pub(super) fn speed(ui: &mut egui::Ui, editor: &mut Editor) {
     let current = editor.speed();
     let label = |percent: u16| format!("{}×", format_speed(Speed::from_percent(percent)));
     let labels: Vec<String> = SPEEDS.iter().map(|&percent| label(percent)).collect();
@@ -92,23 +93,43 @@ pub(super) fn speed(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Ed
     });
     if let Some(percent) = chosen {
         editor.set_speed(Speed::from_percent(percent));
-        actions.push(EditorAction::SpeedChanged);
     }
-    let kept: Ticks = editor
-        .kept_ranges()
-        .iter()
-        .map(|&(start, end)| end - start)
-        .fold(Ticks::ZERO, |sum, length| sum + length);
-    let faster = editor.speed().media_to_wall(kept);
-    let length = if faster == kept {
-        format!("Length {}", clock(kept))
+    // With several pieces, the length of the one under the playhead.
+    let pieces = editor.pieces();
+    let piece = editor
+        .piece_number()
+        .and_then(|(number, _)| pieces.get(number - 1));
+    let (what, length) = match piece {
+        Some(piece) => ("Piece length", piece.end - piece.start),
+        None => ("Length", editor.end() - editor.start()),
+    };
+    let faster = editor.speed().media_to_wall(length);
+    let length = if faster == length {
+        format!("{what} {}", clock(length))
     } else {
-        format!("Length {} (was {})", clock(faster), clock(kept))
+        format!("{what} {} (was {})", clock(faster), clock(length))
     };
     row(ui, |ui| {
         dim(ui, &length);
         dim(ui, "· the audio keeps its pitch");
+        apply_to_all(ui, editor, Tool::Speed, "Play every piece at this speed");
     });
+}
+
+/// Gives every piece the edited one's settings for `tool`; only shown with several pieces.
+pub(super) fn apply_to_all(ui: &mut egui::Ui, editor: &mut Editor, tool: Tool, tooltip: &str) {
+    if editor.piece_number().is_none() {
+        return;
+    }
+    ui.add_space(8.0);
+    let differ = !editor.matches_everywhere(tool);
+    if button_enabled(ui, Kind::Ghost, None, "Apply to all pieces", differ)
+        .on_hover_text(tooltip)
+        .on_disabled_hover_text("Every piece already has this")
+        .clicked()
+    {
+        editor.apply_to_all(tool);
+    }
 }
 
 fn dim(ui: &mut egui::Ui, text: &str) {

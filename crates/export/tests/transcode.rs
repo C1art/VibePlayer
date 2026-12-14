@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cut::{Crop, CutPlan, Ticks, Timebase, TrimRequest, VideoQuality};
-use export::{ExportRequest, ExportResult, PieceLayout, VideoEdits};
+use export::{ExportRequest, ExportResult, Segment};
 use media::{
     AudioEdits, Demuxer, HardwareDecoding, Packet, Speed, StreamKind, VideoDecoder, VideoFrame,
     VideoOptions,
@@ -47,23 +47,33 @@ fn plan(source: &Path, start: f64, end: f64) -> CutPlan {
     request.plan(before).unwrap()
 }
 
-fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, video: VideoEdits) -> ExportResult {
+/// The crop and speed of a piece.
+#[derive(Clone, Copy)]
+struct Edits {
+    crop: Option<Crop>,
+    speed: Speed,
+}
+
+fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, edits: Edits) -> ExportResult {
+    let segments = pieces.into_iter().map(|plan| Segment {
+        crop: edits.crop,
+        speed: edits.speed,
+        ..Segment::plain(plan)
+    });
     let request = ExportRequest {
         source: source.to_path_buf(),
         output: out.to_path_buf(),
-        pieces,
-        layout: PieceLayout::Joined,
+        files: vec![segments.collect()],
         audio: AudioEdits::default(),
-        video,
+        quality: VideoQuality::High,
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }
 
-fn edits(crop: Option<Crop>, percent: u16) -> VideoEdits {
-    VideoEdits {
+fn edits(crop: Option<Crop>, percent: u16) -> Edits {
+    Edits {
         crop,
         speed: Speed::from_percent(percent),
-        quality: VideoQuality::High,
     }
 }
 

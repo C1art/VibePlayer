@@ -28,12 +28,12 @@ fn points(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         dim(ui, "Start");
-        if chip(ui, &clock(editor.start))
+        if chip(ui, &clock(editor.start()))
             .on_hover_text("Go to the start")
             .interact(egui::Sense::click())
             .clicked()
         {
-            actions.push(EditorAction::Seek(editor.start, SeekMode::Exact));
+            actions.push(EditorAction::Seek(editor.start(), SeekMode::Exact));
         }
         if !editor.is_audio_only() {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -47,12 +47,12 @@ fn points(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
         }
         ui.add_space(14.0);
         dim(ui, "End");
-        if chip(ui, &clock(editor.end))
+        if chip(ui, &clock(editor.end()))
             .on_hover_text("Go to the end")
             .interact(egui::Sense::click())
             .clicked()
         {
-            actions.push(EditorAction::Seek(editor.end, SeekMode::Exact));
+            actions.push(EditorAction::Seek(editor.end(), SeekMode::Exact));
         }
     });
 }
@@ -66,7 +66,7 @@ fn pieces(
     let pieces = editor.pieces();
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let inside = position > editor.start && position < editor.end;
+        let inside = position > editor.start() && position < editor.end();
         if button_enabled(ui, Kind::Secondary, Some(Icon::Scissors), "Split", inside)
             .on_hover_text(format!(
                 "Split the clip at the playhead ({})",
@@ -100,7 +100,7 @@ fn pieces(
         }
         if editor.kept_ranges().len() > 1 {
             ui.add_space(12.0);
-            let picked = usize::from(editor.layout == PieceLayout::Separate);
+            let picked = usize::from(editor.layout() == PieceLayout::Separate);
             let segments = [
                 Segment {
                     label: "One file",
@@ -114,12 +114,11 @@ fn pieces(
                 },
             ];
             if let Some(index) = widgets::segmented(ui, &segments, picked) {
-                editor.layout = if index == 1 {
+                editor.set_layout(if index == 1 {
                     PieceLayout::Separate
                 } else {
                     PieceLayout::Joined
-                };
-                editor.result = None;
+                });
             }
         }
     });

@@ -43,6 +43,11 @@ pub enum Action {
     /// Split the clip at the current position, or keep or drop the piece there (editor only).
     SplitHere,
     TogglePieceHere,
+    /// Remove the split last clicked on the timeline (editor only).
+    RemoveSplit,
+    /// Step back or forward through the editor's changes.
+    Undo,
+    Redo,
     ShowOpenDialog,
     Open(PathBuf),
     SelectAudio(playback::AudioSelection),

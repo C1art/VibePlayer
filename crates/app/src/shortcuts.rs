@@ -26,13 +26,17 @@ pub fn read(ctx: &egui::Context, seek_step: i64, split: &KeyBinding) -> Vec<Acti
 }
 
 /// The shortcuts that can't be changed.
-fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 23] {
+fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 28] {
     let none = Modifiers::NONE;
     let ctrl = Modifiers::COMMAND;
     [
         (ctrl, Key::O, Action::ShowOpenDialog),
         (ctrl, Key::W, Action::CloseFile),
         (ctrl, Key::Comma, Action::ToggleSettings),
+        // With Shift first: the plain Ctrl+Z would take it too.
+        (ctrl | Modifiers::SHIFT, Key::Z, Action::Redo),
+        (ctrl, Key::Z, Action::Undo),
+        (ctrl, Key::Y, Action::Redo),
         (
             none,
             Key::ArrowLeft,
@@ -57,6 +61,8 @@ fn fixed(seek_step: i64) -> [(Modifiers, Key, Action); 23] {
         (none, Key::I, Action::TrimStartHere),
         (none, Key::O, Action::TrimEndHere),
         (none, Key::D, Action::TogglePieceHere),
+        (none, Key::Delete, Action::RemoveSplit),
+        (none, Key::Backspace, Action::RemoveSplit),
         (none, Key::A, Action::CycleAudio),
         (none, Key::S, Action::CycleSubtitles),
     ]

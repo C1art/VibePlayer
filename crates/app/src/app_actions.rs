@@ -64,6 +64,9 @@ impl VibePlayerApp {
             Action::TrimEndHere => self.set_trim_point(false),
             Action::SplitHere => self.split_here(),
             Action::TogglePieceHere => self.toggle_piece_here(),
+            Action::RemoveSplit => self.remove_selected_split(),
+            Action::Undo => self.step_history(false),
+            Action::Redo => self.step_history(true),
             Action::Editor(action) => self.apply_editor(action, now),
             other => self.apply_to_player(other, now),
         }
@@ -180,6 +183,9 @@ impl VibePlayerApp {
             | Action::TrimEndHere
             | Action::SplitHere
             | Action::TogglePieceHere
+            | Action::RemoveSplit
+            | Action::Undo
+            | Action::Redo
             | Action::Editor(_) => {}
         }
     }

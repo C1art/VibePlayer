@@ -47,7 +47,8 @@ impl TargetCodec {
 pub struct TranscodeSettings {
     pub codec: TargetCodec,
     pub quality: VideoQuality,
-    /// Of the upright picture; `None` keeps all of it.
+    /// Of the upright picture; `None` keeps all of it. Sets the output's size: pictures
+    /// cropped otherwise later are fitted inside it.
     pub crop: Option<Crop>,
     /// Frames per second of the output, when known.
     pub frame_rate: Option<(i32, i32)>,
@@ -62,6 +63,8 @@ pub struct VideoTranscoder {
     pixel_format: &'static str,
     rotation: Rotation,
     crop: Option<Crop>,
+    /// Of the output picture.
+    size: (u32, u32),
     timebase: Timebase,
     filter: Option<FilterGraph>,
     filtered: Frame,
@@ -116,6 +119,7 @@ impl VideoTranscoder {
                         pixel_format,
                         rotation,
                         crop,
+                        size: (width, height),
                         timebase: settings.timebase,
                         filter: None,
                         filtered: Frame::new()?,
@@ -140,6 +144,16 @@ impl VideoTranscoder {
 
     pub(crate) fn codec_mut(&mut self) -> &mut CodecContext {
         &mut self.codec
+    }
+
+    /// Crops the frames sent from now on to `crop` instead, scaled to fit the output's size
+    /// with black bars where its shape differs.
+    pub fn set_crop(&mut self, crop: Option<Crop>) -> Result<(), MediaError> {
+        if crop != self.crop {
+            self.drain_filter()?;
+            self.crop = crop;
+        }
+        Ok(())
     }
 
     /// Feeds a decoded frame shown at `pts` (in the settings' timebase), or `None` at the
@@ -218,12 +232,21 @@ impl VideoTranscoder {
             Rotation::Half => "hflip,vflip,".to_owned(),
             Rotation::Clockwise270 => "transpose=cclock,".to_owned(),
         };
+        let upright = upright_size(source.width(), source.height(), self.rotation);
+        let mut shown = upright;
         if let Some(crop) = self.crop {
-            let (width, height) = upright_size(source.width(), source.height(), self.rotation);
-            let crop = crop.fitted(width, height);
+            let crop = crop.fitted(upright.0, upright.1);
             chain.push_str(&format!(
                 "crop={}:{}:{}:{}:exact=1,",
                 crop.width, crop.height, crop.x, crop.y
+            ));
+            shown = (crop.width, crop.height);
+        }
+        if shown != self.size {
+            let (width, height) = self.size;
+            chain.push_str(&format!(
+                "scale={width}:{height}:force_original_aspect_ratio=decrease:\
+                 force_divisible_by=2,pad={width}:{height}:-1:-1:color=black,"
             ));
         }
         chain.push_str(&format!("format=pix_fmts={}", self.pixel_format));

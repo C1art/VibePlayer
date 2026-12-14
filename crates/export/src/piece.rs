@@ -231,7 +231,7 @@ impl<'a> Writer<'a> {
         for output in outputs.iter_mut().flatten() {
             match output {
                 Output::Encode(reencode) => reencode.begin(demuxer, piece)?,
-                Output::Transcode(transcode) => transcode.begin(demuxer)?,
+                Output::Transcode(transcode) => transcode.begin(demuxer, piece)?,
                 _ => {}
             }
         }

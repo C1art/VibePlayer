@@ -202,13 +202,20 @@ fn export_speed() {
             let output = out_dir.join(format!("segment-{segment}.{extension}"));
             let _ = std::fs::remove_file(&output);
             let start = Instant::now();
+            let levels = vec![export::AudioSpan {
+                start: plan.start,
+                end: plan.end,
+                edits: audio.clone(),
+            }];
             let request = ExportRequest {
                 source: path.clone(),
                 output: output.clone(),
-                pieces: vec![plan],
-                layout: export::PieceLayout::Joined,
-                video: export::VideoEdits::default(),
-                audio: audio.clone(),
+                files: vec![vec![export::Segment {
+                    levels,
+                    ..export::Segment::plain(plan)
+                }]],
+                audio: media::AudioEdits::default(),
+                quality: cut::VideoQuality::default(),
             };
             match export::run(&request, &AtomicBool::new(false), &|_| {}) {
                 Ok(_) => samples.push(millis(start.elapsed())),

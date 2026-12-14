@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cut::{CutError, CutPlan, StreamIndex, Ticks, Timebase};
+use cut::{CutError, CutPlan, StreamIndex, Ticks, Timebase, VideoQuality};
 use media::{AudioEdits, Demuxer, Muxer, Speed, StreamDetails, StreamInfo, StreamKind};
 
 use crate::ExportError;
-use crate::job::VideoEdits;
+use crate::job::Segment;
 use crate::lead_in::SubtitleOutput;
 use crate::merge::MergedAudio;
 use crate::piece::{PrimaryTrack, Writer};
@@ -51,34 +51,44 @@ pub(crate) struct Remuxed {
     pub video_encoder: Option<&'static str>,
 }
 
-/// Writes `pieces` (one for a plain trim) in order. Joined pieces have their audio re-encoded,
-/// because audio frames don't line up at the joins.
+/// Writes `segments` (one for a plain trim) in order. Joined segments have their audio
+/// re-encoded, because audio frames don't line up at the joins.
 pub(crate) fn remux(
     source: &Path,
     temp: &Path,
-    pieces: &[CutPlan],
+    segments: &[Segment],
     audio: &AudioEdits,
-    video_edits: &VideoEdits,
+    quality: VideoQuality,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<Remuxed, ExportError> {
-    let first = pieces.first().ok_or(CutError::EmptyRange)?;
-    let joined = pieces.len() > 1;
-    let speed = video_edits.speed;
+    let first = &segments.first().ok_or(CutError::EmptyRange)?.plan;
+    let joined = segments.len() > 1;
+    let speed_changed = segments
+        .iter()
+        .any(|segment| segment.speed != Speed::NORMAL);
+    let slowest = segments
+        .iter()
+        .map(|segment| segment.speed)
+        .min()
+        .unwrap_or(Speed::NORMAL);
     let demuxer = Demuxer::open(source)?;
     let info = demuxer.info();
-    let transcoded = video_edits.reencodes()
+    let transcoded = segments.iter().any(Segment::reencodes_video)
         && info
             .stream(first.stream)
             .is_some_and(|stream| stream.kind == StreamKind::Video && !is_attached_picture(stream));
     // A re-encode can start on any frame, so every piece starts exactly where asked.
-    let exact: Vec<CutPlan>;
-    let pieces = if transcoded {
-        exact = pieces.iter().map(CutPlan::exact).collect();
-        &exact[..]
-    } else {
-        pieces
-    };
+    let pieces: Vec<CutPlan> = segments
+        .iter()
+        .map(|segment| {
+            if transcoded {
+                segment.plan.exact()
+            } else {
+                segment.plan
+            }
+        })
+        .collect();
     let extension = temp
         .extension()
         .and_then(|extension| extension.to_str())
@@ -103,11 +113,11 @@ pub(crate) fn remux(
                 stream.index,
                 extension,
                 video_frame_rate(stream),
-                video_edits,
+                segments[0].crop,
+                slowest,
+                quality,
             )?)))
-        } else if speed != Speed::NORMAL
-            && stream.kind == StreamKind::Video
-            && !is_attached_picture(stream)
+        } else if speed_changed && stream.kind == StreamKind::Video && !is_attached_picture(stream)
         {
             // Another video track would play at the wrong speed.
             None
@@ -121,7 +131,6 @@ pub(crate) fn remux(
                     &mut muxer,
                     &info,
                     merged_inputs.clone(),
-                    audio,
                     DEFAULT_AUDIO_BIT_RATE,
                 )?),
             };
@@ -131,8 +140,10 @@ pub(crate) fn remux(
             })
         } else if stream.kind == StreamKind::Audio
             && (joined
-                || edit.reencodes()
-                || speed != Speed::NORMAL
+                || speed_changed
+                || segments
+                    .iter()
+                    .any(|segment| segment.changes_level(stream.index))
                 || rewritten_losslessly(&info, stream))
         {
             reencoded_audio = true;
@@ -142,7 +153,6 @@ pub(crate) fn remux(
                 &mut muxer,
                 stream.index,
                 input_timebase,
-                &edit,
                 bit_rate,
                 joined,
             )?;
@@ -166,7 +176,12 @@ pub(crate) fn remux(
         outputs.push(output);
     }
     muxer.copy_metadata(&demuxer);
-    muxer.set_chapters(&timeline::chapters(&info.chapters, pieces, speed))?;
+    let timed: Vec<(&CutPlan, Speed)> = pieces
+        .iter()
+        .zip(segments)
+        .map(|(plan, segment)| (plan, segment.speed))
+        .collect();
+    muxer.set_chapters(&timeline::chapters(&info.chapters, &timed))?;
     muxer.write_header()?;
     for output in outputs.iter_mut().flatten() {
         match output {
@@ -237,11 +252,15 @@ pub(crate) fn remux(
     let total = durations.iter().map(|d| d.0).sum::<i64>().max(1) as f64;
     let mut offset = Ticks::ZERO;
     let mut done = Ticks::ZERO;
-    for (number, (plan, duration)) in pieces.iter().zip(&durations).enumerate() {
+    for (number, ((plan, duration), segment)) in
+        pieces.iter().zip(&durations).zip(segments).enumerate()
+    {
         let piece = Placement {
             plan,
             offset,
-            speed,
+            speed: segment.speed,
+            crop: segment.crop,
+            levels: &segment.levels,
         };
         let report = |fraction: f32| {
             progress(((done.0 as f64 + f64::from(fraction) * duration.0 as f64) / total) as f32);

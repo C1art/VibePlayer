@@ -81,6 +81,9 @@ const SECTIONS: &[(&str, &[Row])] = &[
                 keys: Keys::Split,
             },
             row("Keep or drop the piece at the playhead", &[Text("D")]),
+            row("Remove the selected split", &[Text("Delete")]),
+            row("Undo", &[Text("Ctrl"), Text("Z")]),
+            row("Redo", &[Text("Ctrl"), Text("Y")]),
         ],
     ),
     (

@@ -36,10 +36,10 @@ impl VibePlayerApp {
         let heard = opened.audio.unwrap_or(playback::AudioSelection::All);
         match Editor::new(&opened.info, heard, saved, &self.settings.editor, ctx) {
             Some(mut editor) => {
-                editor.preview_audio(&mut session.player);
-                // The preview plays at the export's speed.
+                // The preview plays at the export's speed, given back on closing.
                 editor.player_speed = session.player.speed();
-                session.player.set_speed(editor.speed());
+                editor.preview_audio(&mut session.player);
+                editor.follow_player(&mut session.player);
                 self.editor = Some(editor);
                 self.info_open = false;
             }
@@ -92,6 +92,31 @@ impl VibePlayerApp {
         } else {
             self.osd.show("Move inside the clip to split it");
         }
+    }
+
+    pub(crate) fn remove_selected_split(&mut self) {
+        if let Some(editor) = &mut self.editor
+            && editor.remove_selected_split()
+        {
+            self.osd.show("Split removed");
+        }
+    }
+
+    /// Undoes the last change, or redoes the last undone one.
+    pub(crate) fn step_history(&mut self, forward: bool) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let message = match (
+            forward,
+            forward && editor.redo() || !forward && editor.undo(),
+        ) {
+            (false, true) => "Undone",
+            (true, true) => "Redone",
+            (false, false) => "Nothing to undo",
+            (true, false) => "Nothing to redo",
+        };
+        self.osd.show(message);
     }
 
     pub(crate) fn toggle_piece_here(&mut self) {
@@ -175,6 +200,8 @@ impl VibePlayerApp {
             }
             EditorAction::ShowInFolder(path) => os::show_in_folder(&path),
             EditorAction::Split => self.split_here(),
+            EditorAction::Undo => self.step_history(false),
+            EditorAction::Redo => self.step_history(true),
             EditorAction::TogglePiece => self.toggle_piece_here(),
             other => {
                 let (Some(session), Some(editor)) = (&mut self.session, &mut self.editor) else {
@@ -197,7 +224,6 @@ impl VibePlayerApp {
                             editor.previewing = true;
                         }
                     }
-                    EditorAction::SpeedChanged => player.set_speed(editor.speed()),
                     EditorAction::AudioChanged => {
                         editor.preview_audio(player);
                     }

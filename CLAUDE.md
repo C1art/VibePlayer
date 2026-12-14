@@ -6,9 +6,10 @@ VibePlayer: a light Windows 11 video and music player in Rust with a simple, mos
 
 - **Player** (default): opens straight to the video; controls auto-hide. Play/pause, skip ±, frame step, playback speed, volume/mute, audio track, embedded subtitle track, fullscreen, media keys, HDR, and a file info panel (container, codecs, resolution, frame rate, bitrate, duration, metadata).
 - **Editor** (via "Edit"), for one file at a time:
-  - **Trim and snip:** in/out points, plus splits that cut the clip into pieces, each kept or dropped (keyframes and the audio waveform shown on the timeline, optional snapping). Kept pieces export as one file (the default) or as separate files. Optional smart cut for frame-accurate starts.
+  - **Trim and snip:** in/out points, plus splits that cut the clip into pieces, each kept or dropped (keyframes and the audio waveform shown on the timeline, optional snapping). Kept pieces export as one file (the default) or as separate files. Optional smart cut for frame-accurate starts. Undo and redo cover every edit.
   - **Crop** to a rectangle (free or a fixed aspect) and **speed** (a multiplier, pitch kept). Both re-encode the whole video.
   - **Audio:** per-track volume, a basic EQ, removal, and merging tracks into one.
+  - Crop, speed, volume and EQ apply to the piece under the playhead (or to all pieces at once); track removal and merging apply to the whole export. Joined pieces take the first one's frame size.
   - Nothing else. EQ exists only here; the player has plain volume.
 - **Installer:** Inno Setup installer and uninstaller; registers file types so the user can choose VibePlayer to open videos.
 - **Update check:** looks for a newer GitHub release of `c1art/vibeplayer` and offers "Update", "Ask later" or "Skip this version".

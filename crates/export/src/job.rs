@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crossbeam::channel::{self, Receiver};
-use cut::{Crop, CutPlan, Ticks, VideoQuality};
+use cut::{Crop, CutPlan, StreamIndex, Ticks, VideoQuality};
 
 use media::{AudioEdits, Speed};
 
@@ -17,39 +17,59 @@ use crate::verify::verify;
 #[derive(Clone, Debug)]
 pub struct ExportRequest {
     pub source: PathBuf,
-    /// With separate pieces, each is numbered after this name.
+    /// With several files, each is numbered after this name.
     pub output: PathBuf,
-    /// The kept pieces in order; one for a plain trim.
-    pub pieces: Vec<CutPlan>,
-    pub layout: PieceLayout,
-    /// Audio tracks without an edit are copied.
+    /// Each file's segments, written back to back; one file with one segment for a plain trim.
+    pub files: Vec<Vec<Segment>>,
+    /// Which audio tracks are left out and whether the rest are mixed into one. Gain and EQ
+    /// come from each segment's levels instead.
     pub audio: AudioEdits,
-    pub video: VideoEdits,
-}
-
-/// Changes that re-encode the whole video. Without any, its packets are copied.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoEdits {
-    /// Of the upright picture.
-    pub crop: Option<Crop>,
-    /// Applies to audio and subtitles too.
-    pub speed: Speed,
+    /// For files whose video is re-encoded.
     pub quality: VideoQuality,
 }
 
-impl Default for VideoEdits {
-    fn default() -> VideoEdits {
-        VideoEdits {
-            crop: None,
-            speed: Speed::NORMAL,
-            quality: VideoQuality::default(),
-        }
-    }
+/// A stretch of the source and what is done to it. A file whose segments crop or change
+/// speed has its whole video re-encoded; otherwise video packets are copied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub plan: CutPlan,
+    /// Of the upright picture. The first segment's sets the file's picture size; others are
+    /// fitted inside it.
+    pub crop: Option<Crop>,
+    /// Applies to audio and subtitles too.
+    pub speed: Speed,
+    /// Gain and EQ over parts of the segment.
+    pub levels: Vec<AudioSpan>,
 }
 
-impl VideoEdits {
-    pub fn reencodes(&self) -> bool {
+/// Audio gain and EQ from `start` to `end`, in the segment plan's timebase.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioSpan {
+    pub start: Ticks,
+    pub end: Ticks,
+    pub edits: AudioEdits,
+}
+
+impl Segment {
+    /// Cut as planned, with nothing else changed.
+    pub fn plain(plan: CutPlan) -> Segment {
+        Segment {
+            plan,
+            crop: None,
+            speed: Speed::NORMAL,
+            levels: Vec::new(),
+        }
+    }
+
+    pub fn reencodes_video(&self) -> bool {
         self.crop.is_some() || self.speed != Speed::NORMAL
+    }
+
+    /// Whether the gain or EQ of `stream` changes anywhere in it.
+    pub fn changes_level(&self, stream: StreamIndex) -> bool {
+        self.levels
+            .iter()
+            .any(|span| span.edits.get(stream).reencodes())
     }
 }
 
@@ -59,18 +79,19 @@ pub enum PieceLayout {
     /// One file, the pieces back to back.
     #[default]
     Joined,
-    /// A file for each piece.
+    /// A file for each run of neighbouring kept pieces.
     Separate,
 }
 
 impl ExportRequest {
     /// The files this request writes.
     pub fn outputs(&self) -> Vec<PathBuf> {
-        match self.layout {
-            PieceLayout::Separate if self.pieces.len() > 1 => (1..=self.pieces.len())
+        if self.files.len() > 1 {
+            (1..=self.files.len())
                 .map(|number| numbered(&self.output, number))
-                .collect(),
-            _ => vec![self.output.clone()],
+                .collect()
+        } else {
+            vec![self.output.clone()]
         }
     }
 }
@@ -168,12 +189,15 @@ pub fn run(
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<ExportResult, ExportError> {
+    if request.files.iter().all(Vec::is_empty) {
+        return Err(cut::CutError::EmptyRange.into());
+    }
     let outputs = request.outputs();
     for output in &outputs {
         check_output(&request.source, output)?;
     }
-    if outputs.len() == 1 {
-        return write(request, &request.pieces, &outputs[0], cancel, progress);
+    if let [segments] = &request.files[..] {
+        return write(request, segments, &outputs[0], cancel, progress);
     }
     let count = outputs.len() as f32;
     let mut result = ExportResult {
@@ -183,15 +207,9 @@ pub fn run(
         video_encoder: None,
         duration: Ticks::ZERO,
     };
-    for (number, (piece, output)) in request.pieces.iter().zip(&outputs).enumerate() {
+    for (number, (segments, output)) in request.files.iter().zip(&outputs).enumerate() {
         let report = |fraction: f32| progress((number as f32 + fraction) / count);
-        let written = write(
-            request,
-            std::slice::from_ref(piece),
-            output,
-            cancel,
-            &report,
-        );
+        let written = write(request, segments, output, cancel, &report);
         let written = match written {
             Ok(written) => written,
             Err(error) => {
@@ -229,7 +247,7 @@ fn check_output(source: &Path, output: &Path) -> Result<(), ExportError> {
 /// Writes `pieces` into `output` through a temp file that is verified first.
 fn write(
     request: &ExportRequest,
-    pieces: &[CutPlan],
+    segments: &[Segment],
     output: &Path,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
@@ -238,9 +256,9 @@ fn write(
     let result = remux(
         &request.source,
         &temp,
-        pieces,
+        segments,
         &request.audio,
-        &request.video,
+        request.quality,
         cancel,
         progress,
     )

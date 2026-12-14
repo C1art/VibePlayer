@@ -9,7 +9,7 @@ mod quality;
 pub mod time;
 
 pub use crop::{Aspect, Crop, MIN_CROP_SIDE};
-pub use pieces::{Piece, Pieces};
+pub use pieces::{Part, Piece, Pieces};
 pub use plan::{CutError, CutPlan, ReencodedHead, TrimRequest};
 pub use quality::VideoQuality;
 

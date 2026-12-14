@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cut::{CutPlan, Ticks, Timebase, TrimRequest};
-use export::{ExportRequest, ExportResult, PieceLayout};
+use export::{ExportRequest, ExportResult, PieceLayout, Segment};
 use media::{
     AudioEdits, Demuxer, HardwareDecoding, Packet, StreamKind, VideoDecoder, VideoOptions,
 };
@@ -59,13 +59,17 @@ fn plan(source: &Path, start: f64, end: f64, smart: bool) -> CutPlan {
 }
 
 fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, layout: PieceLayout) -> ExportResult {
+    let segments = pieces.into_iter().map(Segment::plain);
+    let files = match layout {
+        PieceLayout::Joined => vec![segments.collect()],
+        PieceLayout::Separate => segments.map(|segment| vec![segment]).collect(),
+    };
     let request = ExportRequest {
         source: source.to_path_buf(),
         output: out.to_path_buf(),
-        pieces,
-        layout,
+        files,
         audio: AudioEdits::default(),
-        video: export::VideoEdits::default(),
+        quality: cut::VideoQuality::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }
