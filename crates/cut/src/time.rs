@@ -17,6 +17,11 @@ impl Timebase {
         den: 1_000_000,
     };
     pub const MILLIS: Timebase = Timebase { num: 1, den: 1_000 };
+    /// MPEG-TS clock; fine enough to stamp frames at any rate.
+    pub const MPEG: Timebase = Timebase {
+        num: 1,
+        den: 90_000,
+    };
 
     /// Returns `None` unless both parts are positive, so corrupt stream headers can't divide by zero.
     pub fn new(num: i64, den: i64) -> Option<Timebase> {
