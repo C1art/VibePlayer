@@ -5,31 +5,57 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crossbeam::channel::{self, Receiver};
-use cut::{CutPlan, Ticks, Timebase};
+use cut::{CutPlan, Ticks};
 
 use media::AudioEdits;
 
 use crate::ExportError;
-use crate::naming::temp_path;
+use crate::naming::{numbered, temp_path};
 use crate::remux::remux;
 use crate::verify::verify;
 
 #[derive(Clone, Debug)]
 pub struct ExportRequest {
     pub source: PathBuf,
+    /// With separate pieces, each is numbered after this name.
     pub output: PathBuf,
-    pub plan: CutPlan,
+    /// The kept pieces in order; one for a plain trim.
+    pub pieces: Vec<CutPlan>,
+    pub layout: PieceLayout,
     /// Audio tracks without an edit are copied.
     pub audio: AudioEdits,
 }
 
+/// How kept pieces come out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PieceLayout {
+    /// One file, the pieces back to back.
+    #[default]
+    Joined,
+    /// A file for each piece.
+    Separate,
+}
+
+impl ExportRequest {
+    /// The files this request writes.
+    pub fn outputs(&self) -> Vec<PathBuf> {
+        match self.layout {
+            PieceLayout::Separate if self.pieces.len() > 1 => (1..=self.pieces.len())
+                .map(|number| numbered(&self.output, number))
+                .collect(),
+            _ => vec![self.output.clone()],
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportResult {
-    pub output: PathBuf,
+    /// Every file written, in order.
+    pub outputs: Vec<PathBuf>,
     pub reencoded_audio: bool,
     /// Video frames re-encoded at the start by a smart cut.
     pub reencoded_frames: usize,
-    /// Of the written file, in microseconds.
+    /// Of everything written, in microseconds.
     pub duration: Ticks,
 }
 
@@ -113,40 +139,90 @@ pub fn run(
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<ExportResult, ExportError> {
-    if same_file(&request.source, &request.output) {
-        return Err(ExportError::WouldOverwriteSource(request.output.clone()));
+    let outputs = request.outputs();
+    for output in &outputs {
+        check_output(&request.source, output)?;
     }
-    if request.output.exists() {
-        return Err(ExportError::OutputExists(request.output.clone()));
+    if outputs.len() == 1 {
+        return write(request, &request.pieces, &outputs[0], cancel, progress);
     }
-    let temp = temp_path(&request.output);
+    let count = outputs.len() as f32;
+    let mut result = ExportResult {
+        outputs: Vec::new(),
+        reencoded_audio: false,
+        reencoded_frames: 0,
+        duration: Ticks::ZERO,
+    };
+    for (number, (piece, output)) in request.pieces.iter().zip(&outputs).enumerate() {
+        let report = |fraction: f32| progress((number as f32 + fraction) / count);
+        let written = write(
+            request,
+            std::slice::from_ref(piece),
+            output,
+            cancel,
+            &report,
+        );
+        let written = match written {
+            Ok(written) => written,
+            Err(error) => {
+                // A half-finished set is no use; the pieces already written go too.
+                for done in &result.outputs {
+                    let _ = fs::remove_file(done);
+                }
+                return Err(error);
+            }
+        };
+        result.outputs.extend(written.outputs);
+        result.reencoded_audio |= written.reencoded_audio;
+        result.reencoded_frames += written.reencoded_frames;
+        result.duration = result.duration + written.duration;
+    }
+    Ok(result)
+}
+
+fn check_output(source: &Path, output: &Path) -> Result<(), ExportError> {
+    if same_file(source, output) {
+        return Err(ExportError::WouldOverwriteSource(output.to_path_buf()));
+    }
+    if output.exists() {
+        return Err(ExportError::OutputExists(output.to_path_buf()));
+    }
     // A leftover temp file opened as the source would be truncated by writing the temp.
-    if same_file(&request.source, &temp) {
+    let temp = temp_path(output);
+    if same_file(source, &temp) {
         return Err(ExportError::WouldOverwriteSource(temp));
     }
+    Ok(())
+}
+
+/// Writes `pieces` into `output` through a temp file that is verified first.
+fn write(
+    request: &ExportRequest,
+    pieces: &[CutPlan],
+    output: &Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(f32),
+) -> Result<ExportResult, ExportError> {
+    let temp = temp_path(output);
     let result = remux(
         &request.source,
         &temp,
-        &request.plan,
+        pieces,
         &request.audio,
         cancel,
         progress,
     )
     .and_then(|remuxed| {
-        let expected = request
-            .plan
-            .duration()
-            .rescale(request.plan.timebase, Timebase::MICROS);
-        let duration = verify(&temp, remuxed.streams, remuxed.video, expected)?;
+        let duration = verify(&temp, remuxed.streams, remuxed.video, remuxed.duration)?;
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }
-        if request.output.exists() {
-            return Err(ExportError::OutputExists(request.output.clone()));
+        if output.exists() {
+            return Err(ExportError::OutputExists(output.to_path_buf()));
         }
-        fs::rename(&temp, &request.output)?;
+        fs::rename(&temp, output)?;
         Ok(ExportResult {
-            output: request.output.clone(),
+            outputs: vec![output.to_path_buf()],
             reencoded_audio: remuxed.reencoded_audio,
             reencoded_frames: remuxed.reencoded_frames,
             duration,

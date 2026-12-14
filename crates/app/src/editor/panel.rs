@@ -372,19 +372,29 @@ fn export_area(ui: &mut egui::Ui, editor: &Editor, ready: bool, actions: &mut Ve
 fn show_result(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
     match &editor.result {
         Some(Ok(result)) => {
+            let Some(first) = result.outputs.first() else {
+                return;
+            };
             if button(ui, Kind::Ghost, Some(Icon::Folder), "Show").clicked() {
-                actions.push(EditorAction::ShowInFolder(result.output.clone()));
+                actions.push(EditorAction::ShowInFolder(first.clone()));
             }
             if button(ui, Kind::Ghost, Some(Icon::Play), "Open").clicked() {
-                actions.push(EditorAction::Open(result.output.clone()));
+                actions.push(EditorAction::Open(first.clone()));
             }
-            let name = result
-                .output
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            ui.label(RichText::new(format!("Saved {name}")).color(theme::SUCCESS))
-                .on_hover_text(result.output.display().to_string());
+            let saved = match result.outputs.len() {
+                1 => first
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                count => format!("{count} files"),
+            };
+            let paths: Vec<String> = result
+                .outputs
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            ui.label(RichText::new(format!("Saved {saved}")).color(theme::SUCCESS))
+                .on_hover_text(paths.join("\n"));
         }
         Some(Err(error)) => {
             ui.label(RichText::new(error).color(theme::DANGER));

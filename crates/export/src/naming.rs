@@ -36,6 +36,19 @@ pub fn unique_path(path: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
+/// `clip (trim).mp4` → `clip (trim) 2.mp4`, for the pieces of a split export.
+pub(crate) fn numbered(path: &Path, number: usize) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = match path.extension() {
+        Some(extension) => format!("{stem} {number}.{}", extension.to_string_lossy()),
+        None => format!("{stem} {number}"),
+    };
+    path.with_file_name(name)
+}
+
 /// A hidden sibling of `output` to write into before verification.
 pub(crate) fn temp_path(output: &Path) -> PathBuf {
     let name = output

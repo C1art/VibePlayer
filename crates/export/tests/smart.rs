@@ -87,7 +87,8 @@ fn smart_cut(name: &str, start: f64, end: f64, out: &str) -> (PathBuf, ExportRes
     let request = ExportRequest {
         source,
         output: output.clone(),
-        plan,
+        pieces: vec![plan],
+        layout: export::PieceLayout::Joined,
         audio: media::AudioEdits::default(),
     };
     let result = export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap();
@@ -195,7 +196,8 @@ fn smart_cut_refuses_codecs_it_cannot_encode() {
     let request = ExportRequest {
         source,
         output: output("refused.ts"),
-        plan,
+        pieces: vec![plan],
+        layout: export::PieceLayout::Joined,
         audio: media::AudioEdits::default(),
     };
     let result = export::run(&request, &AtomicBool::new(false), &|_| {});

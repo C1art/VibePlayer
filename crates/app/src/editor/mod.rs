@@ -358,7 +358,8 @@ impl Editor {
         self.export = Some(ExportJob::start(ExportRequest {
             source: self.source.clone(),
             output,
-            plan,
+            pieces: vec![plan],
+            layout: export::PieceLayout::Joined,
             audio: self.audio.clone(),
         }));
     }
@@ -403,8 +404,8 @@ impl Editor {
             if let Some(result) = job.poll() {
                 match &result {
                     Ok(done) => log::info(format!(
-                        "exported {}: {:.2} s, {} frames re-encoded",
-                        done.output.display(),
+                        "exported {} file(s): {:.2} s, {} frames re-encoded",
+                        done.outputs.len(),
                         done.duration.0 as f64 / 1e6,
                         done.reencoded_frames
                     )),

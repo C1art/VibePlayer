@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use cut::{CutPlan, StreamIndex, Ticks, Timebase};
+use cut::{StreamIndex, Ticks, Timebase};
 use media::{Demuxer, Muxer, Packet};
 
 use crate::ExportError;
-use crate::remux::restamp;
+use crate::placement::Placement;
 
 /// How far before the cut to look for a cue that is still showing.
 const LOOKBACK: Ticks = Ticks(10_000_000);
@@ -23,13 +23,14 @@ pub(crate) struct SubtitleOutput {
 /// to the cut lands after such cues, so this reads the stretch before it on its own.
 pub(crate) fn write_cues_on_screen(
     source: &Path,
-    plan: &CutPlan,
+    piece: &Placement,
     subtitles: &[SubtitleOutput],
     muxer: &mut Muxer,
 ) -> Result<(), ExportError> {
     if subtitles.is_empty() {
         return Ok(());
     }
+    let plan = piece.plan;
     let mut demuxer = Demuxer::open(source)?;
     let lookback = LOOKBACK.rescale(Timebase::MICROS, plan.timebase);
     demuxer.seek_stream(plan.stream, plan.start - lookback)?;
@@ -54,9 +55,8 @@ pub(crate) fn write_cues_on_screen(
             let mut cue = packet.try_clone()?;
             cue.set_timestamps(Some(cue_start), Some(cue_start));
             cue.set_duration(duration);
-            restamp(
+            piece.restamp(
                 &mut cue,
-                plan,
                 stream.input_timebase,
                 stream.output_timebase,
                 stream.output,

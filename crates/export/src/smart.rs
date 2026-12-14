@@ -3,7 +3,7 @@
 
 use cut::{CutPlan, StreamIndex, Ticks, Timebase};
 use media::{
-    Demuxer, HardwareDecoding, Muxer, Packet, StreamParams, VideoDecoder, VideoEncoder, VideoFrame,
+    Demuxer, HardwareDecoding, Packet, StreamParams, VideoDecoder, VideoEncoder, VideoFrame,
     VideoOptions,
 };
 
@@ -152,12 +152,11 @@ impl SmartHead {
         collect(encoder, &mut self.encoded)
     }
 
-    /// Writes the re-encoded head, then the held copied packets, all restamped by `restamp`.
-    /// Returns how many frames were re-encoded.
+    /// Hands over the re-encoded head, then the held copied packets, to `emit`, which
+    /// restamps and writes them. Returns how many frames were re-encoded.
     pub fn write(
         mut self,
-        muxer: &mut Muxer,
-        mut restamp: impl FnMut(&mut Packet),
+        mut emit: impl FnMut(&mut Packet) -> Result<(), ExportError>,
     ) -> Result<usize, ExportError> {
         if let Some(encoder) = &mut self.encoder {
             encoder.send(None)?;
@@ -180,8 +179,7 @@ impl SmartHead {
                 let framed = nal::frame(units, self.format).ok_or_else(too_long)?;
                 packet.replace_data(&framed)?;
             }
-            restamp(&mut packet);
-            muxer.write(&mut packet)?;
+            emit(&mut packet)?;
         }
         for (index, mut packet) in std::mem::take(&mut self.held).into_iter().enumerate() {
             if index == 0 && !self.parameter_sets.is_empty() {
@@ -192,8 +190,7 @@ impl SmartHead {
                 data.extend_from_slice(packet.data());
                 packet.replace_data(&data)?;
             }
-            restamp(&mut packet);
-            muxer.write(&mut packet)?;
+            emit(&mut packet)?;
         }
         Ok(frames)
     }
