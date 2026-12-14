@@ -63,8 +63,11 @@ fn run(requests: &Receiver<Request>, results: &Sender<(PathBuf, Option<RgbaImage
     }
 }
 
+/// A frame of the video, or for an audio file its cover art.
 fn poster(request: &Request) -> Option<RgbaImage> {
-    let mut extractor = ThumbnailExtractor::open(&request.path, POSTER_WIDTH).ok()?;
+    let Ok(mut extractor) = ThumbnailExtractor::open(&request.path, POSTER_WIDTH) else {
+        return media::cover_art(&request.path, POSTER_WIDTH).ok().flatten();
+    };
     let at = request
         .at
         .or_else(|| extractor.duration().map(|duration| Ticks(duration.0 / 10)))

@@ -74,6 +74,13 @@ ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=20" -f lavfi -i "$tone:dur
 ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=8" -itsoffset 4 -f lavfi -i "$tone:duration=4" \
   -map 0 -map 1 -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p -g 50 -c:a aac -b:a 48k late_audio.mp4
 
+# An MP3 with album art and tags, as music libraries hold them.
+ff -f lavfi -i "color=c=purple:size=300x300" -frames:v 1 album.png
+ff -f lavfi -i "$tone:duration=5" -i album.png -map 0 -map 1 -c:a libmp3lame -b:a 64k -ac 1 \
+  -c:v png -disposition:v attached_pic -id3v2_version 3 \
+  -metadata title="Test Song" -metadata artist="Some Artist" -metadata album="Some Album" song.mp3
+rm album.png
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 

@@ -3,6 +3,7 @@
 mod audio;
 mod audio_edits;
 mod color;
+mod cover_art;
 mod demux;
 mod encode;
 mod error;
@@ -24,6 +25,7 @@ mod video_frame;
 pub use audio::{AudioDecoder, AudioEffects, AudioFrame, AudioTarget, Decibels, Equalizer, Speed};
 pub use audio_edits::{AudioEdits, TrackEdit, TrackKeep, TrackOutput};
 pub use color::{ColorInfo, ColorRange, Matrix, Primaries, Transfer};
+pub use cover_art::cover_art;
 pub use demux::Demuxer;
 pub use encode::{VideoEncoder, smart_cut_encoder};
 pub use error::MediaError;
