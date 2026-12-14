@@ -36,7 +36,7 @@ pub fn show(
             ui.add_space(10.0);
             ui.label(RichText::new("VibePlayer").size(30.0).strong());
             ui.label(
-                RichText::new("Drop a video here, or open one to start.")
+                RichText::new("Drop a video or song here, or open one to start.")
                     .size(15.0)
                     .color(theme::TEXT_DIM),
             );

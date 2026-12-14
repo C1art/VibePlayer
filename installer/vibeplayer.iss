@@ -7,6 +7,7 @@
 #define FFmpegDir AddBackslash(GetEnv("FFMPEG_DIR"))
 #define FFmpegBin FFmpegDir + "bin"
 #define ProgId "VibePlayer.Video"
+#define AudioProgId "VibePlayer.Audio"
 
 #if AppVersion == ""
   #error "Build target\release\vibeplayer.exe first"
@@ -61,14 +62,20 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 Root: HKA; Subkey: "Software\Classes\{#ProgId}"; ValueType: string; ValueName: ""; ValueData: "Video file"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
-; VibePlayer points its videos' icon at the chosen color theme with a per-user override.
+; ProgID that opens an audio file (MP3, FLAC…) in VibePlayer.
+Root: HKA; Subkey: "Software\Classes\{#AudioProgId}"; ValueType: string; ValueName: ""; ValueData: "Audio file"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#AudioProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"
+Root: HKA; Subkey: "Software\Classes\{#AudioProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+; VibePlayer points its files' icon at the chosen color theme with a per-user override.
 Root: HKCU; Subkey: "Software\Classes\{#ProgId}\DefaultIcon"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\{#ProgId}"; ValueType: none; ValueName: "TypeOverlay"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\{#AudioProgId}\DefaultIcon"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\{#AudioProgId}"; ValueType: none; ValueName: "TypeOverlay"; Flags: uninsdeletevalue dontcreatekey
 
 ; Lists VibePlayer in Settings > Default apps so the user can make it the default.
 Root: HKA; Subkey: "Software\{#AppName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
-Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Video player with lossless clip trimming"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Video and music player with lossless clip trimming"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\{#AppName}\Capabilities"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
@@ -83,6 +90,16 @@ Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueTyp
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: "{#Extensions[i]}"; ValueData: ""
 #endsub
 #for {i = 0; i < DimOf(Extensions); i++} RegisterExtension
+
+; The same for audio files, under their own ProgID.
+#dim AudioExtensions[8] {".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma"}
+#define j
+#sub RegisterAudioExtension
+Root: HKA; Subkey: "Software\Classes\{#AudioExtensions[j]}\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: "{#AudioExtensions[j]}"; ValueData: "{#AudioProgId}"
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: "{#AudioExtensions[j]}"; ValueData: ""
+#endsub
+#for {j = 0; j < DimOf(AudioExtensions); j++} RegisterAudioExtension
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

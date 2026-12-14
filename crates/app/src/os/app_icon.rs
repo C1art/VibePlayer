@@ -28,10 +28,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{GUID, Interface, PCWSTR, w};
 
-const PROG_ID: PCWSTR = w!("VibePlayer.Video");
-const USER_PROG_ID: PCWSTR = w!("Software\\Classes\\VibePlayer.Video");
-const DEFAULT_ICON: PCWSTR = w!("VibePlayer.Video\\DefaultIcon");
-const USER_DEFAULT_ICON: PCWSTR = w!("Software\\Classes\\VibePlayer.Video\\DefaultIcon");
+/// One of the file types the installer registers.
+struct FileType {
+    prog_id: PCWSTR,
+    user_prog_id: PCWSTR,
+    default_icon: PCWSTR,
+    user_default_icon: PCWSTR,
+}
+
+const FILE_TYPES: [FileType; 2] = [
+    FileType {
+        prog_id: w!("VibePlayer.Video"),
+        user_prog_id: w!("Software\\Classes\\VibePlayer.Video"),
+        default_icon: w!("VibePlayer.Video\\DefaultIcon"),
+        user_default_icon: w!("Software\\Classes\\VibePlayer.Video\\DefaultIcon"),
+    },
+    FileType {
+        prog_id: w!("VibePlayer.Audio"),
+        user_prog_id: w!("Software\\Classes\\VibePlayer.Audio"),
+        default_icon: w!("VibePlayer.Audio\\DefaultIcon"),
+        user_default_icon: w!("Software\\Classes\\VibePlayer.Audio\\DefaultIcon"),
+    },
+];
 /// The badge Explorer draws in the corner of a video's thumbnail. Without it Explorer uses the
 /// exe's first icon, whatever the theme.
 const TYPE_OVERLAY: PCWSTR = w!("TypeOverlay");
@@ -98,16 +116,30 @@ fn update_shell(id: u16) {
     }
 }
 
-/// The icon of videos VibePlayer opens, and the badge on their thumbnails, if the installer
-/// registered them. Returns whether anything changed.
+/// The icon of the videos and music VibePlayer opens, and the badge on their thumbnails, for
+/// each type the installer registered. Returns whether anything changed.
 fn set_file_icon(location: &str) -> bool {
-    // Not installed (a development build): leave the registry alone.
-    if read_string(HKEY_CLASSES_ROOT, DEFAULT_ICON, PCWSTR::null()).is_none() {
-        return false;
+    let mut changed = false;
+    for file_type in &FILE_TYPES {
+        // Not installed (a development build, or an older install without audio types):
+        // leave the registry alone.
+        if read_string(HKEY_CLASSES_ROOT, file_type.default_icon, PCWSTR::null()).is_none() {
+            continue;
+        }
+        changed |= set_string(
+            file_type.default_icon,
+            file_type.user_default_icon,
+            PCWSTR::null(),
+            location,
+        );
+        changed |= set_string(
+            file_type.prog_id,
+            file_type.user_prog_id,
+            TYPE_OVERLAY,
+            location,
+        );
     }
-    let icon = set_string(DEFAULT_ICON, USER_DEFAULT_ICON, PCWSTR::null(), location);
-    let badge = set_string(PROG_ID, USER_PROG_ID, TYPE_OVERLAY, location);
-    icon || badge
+    changed
 }
 
 /// Writes `value` under the user's `user_key` unless the merged view at `key` already has
