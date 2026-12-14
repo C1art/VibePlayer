@@ -85,10 +85,10 @@ impl ColorTheme {
 }
 
 /// Trim editor choices that carry over between files.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorPreferences {
-    /// Move the start handle to the nearest keyframe while dragging.
+    /// Move the start handle and splits to the nearest keyframe.
     pub snap_to_keyframes: bool,
     /// Re-encode from the start to the next keyframe instead of moving the start back.
     pub smart_cut: bool,
@@ -96,6 +96,37 @@ pub struct EditorPreferences {
     pub export_folder: Option<PathBuf>,
     /// For exports that re-encode the whole video.
     pub video_quality: cut::VideoQuality,
+    /// Splits the clip at the playhead.
+    pub split_key: KeyBinding,
+}
+
+impl Default for EditorPreferences {
+    fn default() -> EditorPreferences {
+        EditorPreferences {
+            snap_to_keyframes: false,
+            smart_cut: false,
+            export_folder: None,
+            video_quality: cut::VideoQuality::default(),
+            split_key: KeyBinding {
+                key: "B".to_owned(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            },
+        }
+    }
+}
+
+/// A keyboard shortcut the user can change: a key by its name and the modifiers held with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBinding {
+    pub key: String,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub alt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

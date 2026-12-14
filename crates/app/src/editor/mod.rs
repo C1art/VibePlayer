@@ -86,6 +86,8 @@ pub struct Editor {
     waveform_view_stale: bool,
     repaint: egui::Context,
     pub snap_to_keyframes: bool,
+    /// The split shortcut as written in tooltips.
+    pub split_shortcut: String,
     /// Playing the selection, which stops at the end point.
     pub previewing: bool,
     pub smart_cut: bool,
@@ -172,6 +174,7 @@ impl Editor {
             waveform_view_stale: true,
             repaint: repaint.clone(),
             snap_to_keyframes: preferences.snap_to_keyframes,
+            split_shortcut: crate::shortcuts::label(&preferences.split_key),
             previewing: false,
             smart_cut: preferences.smart_cut,
             smart_cut_unavailable: ::export::smart_cut_support(info, primary.index).err(),
@@ -233,6 +236,7 @@ impl Editor {
             self.result = None;
         }
         self.snap_to_keyframes = preferences.snap_to_keyframes;
+        self.split_shortcut = crate::shortcuts::label(&preferences.split_key);
         self.smart_cut = preferences.smart_cut;
         self.quality = preferences.video_quality;
     }

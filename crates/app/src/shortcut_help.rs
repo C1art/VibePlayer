@@ -1,9 +1,10 @@
-//! The keyboard shortcuts window: grouped rows, each with its keys drawn as keycaps.
+//! The keyboard shortcuts window: grouped rows, each with its keys drawn as keycaps. The
+//! split shortcut is changed here by clicking its keys and pressing new ones.
 
-use eframe::egui::{self, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use library::KeyBinding;
 
-use crate::theme;
-use crate::widgets;
+use crate::{shortcuts, theme, widgets};
 
 /// One key as printed on the keyboard.
 #[derive(Clone, Copy)]
@@ -20,13 +21,22 @@ use Cap::{Down, Left, Right, Text, Up};
 /// Keys pressed together, e.g. Ctrl + O.
 type Combo = &'static [Cap];
 
+enum Keys {
+    Fixed(Combo),
+    /// The user's split shortcut.
+    Split,
+}
+
 struct Row {
     what: &'static str,
-    keys: Combo,
+    keys: Keys,
 }
 
 const fn row(what: &'static str, keys: Combo) -> Row {
-    Row { what, keys }
+    Row {
+        what,
+        keys: Keys::Fixed(keys),
+    }
 }
 
 const SECTIONS: &[(&str, &[Row])] = &[
@@ -66,7 +76,10 @@ const SECTIONS: &[(&str, &[Row])] = &[
             row("Open or close the editor", &[Text("E")]),
             row("Set the start at the playhead", &[Text("I")]),
             row("Set the end at the playhead", &[Text("O")]),
-            row("Split at the playhead", &[Text("X")]),
+            Row {
+                what: "Split at the playhead",
+                keys: Keys::Split,
+            },
             row("Keep or drop the piece at the playhead", &[Text("D")]),
         ],
     ),
@@ -87,7 +100,34 @@ const CAP_HEIGHT: f32 = 26.0;
 /// Room kept on the right for the scroll bar.
 const SCROLL_BAR_ROOM: f32 = 16.0;
 
-pub fn show(ctx: &egui::Context, open: &mut bool) {
+/// What the split shortcut's row is doing while it waits for new keys.
+#[derive(Clone, Copy, PartialEq)]
+enum Capture {
+    Waiting,
+    /// The last keys pressed already belong to another shortcut.
+    Taken,
+}
+
+fn capture_id() -> egui::Id {
+    egui::Id::unique("split shortcut capture")
+}
+
+fn capture(ctx: &egui::Context) -> Option<Capture> {
+    ctx.data(|data| data.get_temp::<Option<Capture>>(capture_id()).flatten())
+}
+
+fn set_capture(ctx: &egui::Context, capture: Option<Capture>) {
+    ctx.data_mut(|data| data.insert_temp(capture_id(), capture));
+}
+
+/// Whether the window is waiting for new keys, which then aren't shortcuts.
+pub fn is_capturing(ctx: &egui::Context) -> bool {
+    capture(ctx).is_some()
+}
+
+/// Returns whether the split shortcut changed.
+pub fn show(ctx: &egui::Context, open: &mut bool, split: &mut KeyBinding) -> bool {
+    let mut changed = false;
     let max_height = (ctx.content_rect().height() * 0.75).clamp(200.0, 560.0);
     widgets::window("Keyboard shortcuts")
         .open(open)
@@ -107,26 +147,127 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
                         widgets::section_title(ui, title);
                         ui.add_space(2.0);
                         for row in *rows {
-                            shortcut_row(ui, row);
+                            match row.keys {
+                                Keys::Fixed(keys) => {
+                                    shortcut_row(ui, row.what, keys);
+                                }
+                                Keys::Split => changed |= split_row(ui, row.what, split),
+                            }
                         }
                     }
                 });
         });
+    if !*open {
+        set_capture(ctx, None);
+    }
+    changed
 }
 
-fn shortcut_row(ui: &mut egui::Ui, row: &Row) {
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(WIDTH - SCROLL_BAR_ROOM, ROW_HEIGHT), Sense::hover());
+/// The split shortcut: click its keys, then press the new ones; Esc keeps the old.
+fn split_row(ui: &mut egui::Ui, what: &str, split: &mut KeyBinding) -> bool {
+    let ctx = ui.ctx().clone();
+    let Some(state) = capture(&ctx) else {
+        let response = shortcut_row(ui, what, &caps(split))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Click to change");
+        if response.hovered() {
+            ui.painter().rect_stroke(
+                response.rect.expand2(vec2(4.0, -2.0)),
+                6.0,
+                Stroke::new(1.0, theme::BORDER),
+                StrokeKind::Inside,
+            );
+        }
+        if response.clicked() {
+            set_capture(&ctx, Some(Capture::Waiting));
+        }
+        return false;
+    };
+    let prompt = match state {
+        Capture::Waiting => "Press the new keys",
+        Capture::Taken => "Taken, try others",
+    };
+    let response = shortcut_row(ui, what, &[Text(prompt)]);
+    ui.painter().rect_stroke(
+        response.rect.expand2(vec2(4.0, -2.0)),
+        6.0,
+        Stroke::new(1.5, theme::accent()),
+        StrokeKind::Inside,
+    );
+    let pressed = ctx.input_mut(|input| {
+        let index = input.events.iter().position(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    pressed: true,
+                    repeat: false,
+                    ..
+                }
+            )
+        })?;
+        match input.events.remove(index) {
+            egui::Event::Key { key, modifiers, .. } => Some((key, modifiers)),
+            _ => None,
+        }
+    });
+    match pressed {
+        Some((Key::Escape, _)) => set_capture(&ctx, None),
+        Some((key, modifiers)) if shortcuts::is_taken(modifiers, key) => {
+            set_capture(&ctx, Some(Capture::Taken));
+        }
+        Some((key, modifiers)) => {
+            *split = KeyBinding {
+                key: key.name().to_owned(),
+                ctrl: modifiers.command,
+                shift: modifiers.shift,
+                alt: modifiers.alt,
+            };
+            set_capture(&ctx, None);
+            return true;
+        }
+        None => {}
+    }
+    false
+}
+
+/// The keycaps of a changeable shortcut.
+fn caps(binding: &KeyBinding) -> Vec<Cap> {
+    let Some((modifiers, key)) = shortcuts::combo(binding) else {
+        return vec![Text("None")];
+    };
+    let mut caps = Vec::new();
+    if modifiers.command {
+        caps.push(Text("Ctrl"));
+    }
+    if modifiers.shift {
+        caps.push(Text("Shift"));
+    }
+    if modifiers.alt {
+        caps.push(Text("Alt"));
+    }
+    caps.push(match key {
+        Key::ArrowLeft => Left,
+        Key::ArrowRight => Right,
+        Key::ArrowUp => Up,
+        Key::ArrowDown => Down,
+        other => Text(other.symbol_or_name()),
+    });
+    caps
+}
+
+fn shortcut_row(ui: &mut egui::Ui, what: &str, keys: &[Cap]) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(WIDTH - SCROLL_BAR_ROOM, ROW_HEIGHT), Sense::click());
     ui.painter().text(
         rect.left_center(),
         egui::Align2::LEFT_CENTER,
-        row.what,
+        what,
         FontId::proportional(14.0),
         theme::TEXT,
     );
     // Keys are laid out from the right edge inwards.
     let mut right = rect.right();
-    for (index, cap) in row.keys.iter().rev().enumerate() {
+    for (index, cap) in keys.iter().rev().enumerate() {
         if index > 0 {
             let plus = pos2(right - 7.0, rect.center().y);
             ui.painter().text(
@@ -140,6 +281,7 @@ fn shortcut_row(ui: &mut egui::Ui, row: &Row) {
         }
         right = keycap(ui, *cap, right, rect.center().y);
     }
+    response
 }
 
 /// What a keycap shows.

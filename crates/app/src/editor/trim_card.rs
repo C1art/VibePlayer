@@ -68,7 +68,10 @@ fn pieces(
         ui.spacing_mut().item_spacing.x = 6.0;
         let inside = position > editor.start && position < editor.end;
         if button_enabled(ui, Kind::Secondary, Some(Icon::Scissors), "Split", inside)
-            .on_hover_text("Split the clip at the playhead (X)")
+            .on_hover_text(format!(
+                "Split the clip at the playhead ({})",
+                editor.split_shortcut
+            ))
             .on_disabled_hover_text("Move the playhead inside the clip to split it")
             .clicked()
         {
