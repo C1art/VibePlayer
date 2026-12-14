@@ -109,7 +109,7 @@ impl Timeline<'_> {
             {
                 let to = time_at(pointer.x);
                 input.move_split = Some((split, to));
-                dragged_split = Some(to);
+                dragged_split = Some(split);
             }
             if response.drag_stopped() {
                 input.seek = Some(split);

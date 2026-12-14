@@ -46,7 +46,13 @@ pub enum EditorAction {
     Seek(Ticks, SeekMode),
     StepBack,
     StepForward,
-    StartToKeyframe { forward: bool },
+    StartToKeyframe {
+        forward: bool,
+    },
+    /// Split at the playhead.
+    Split,
+    /// Keep or drop the piece under the playhead.
+    TogglePiece,
     PreviewSelection,
     AudioChanged,
     SpeedChanged,

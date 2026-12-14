@@ -4,7 +4,7 @@ use ::export::{PieceLayout, VideoEdits};
 use cut::{Aspect, Crop, Piece, Pieces, Ticks};
 use media::Speed;
 
-use super::Editor;
+use super::{Editor, keyframes};
 
 impl Editor {
     /// The pieces between the start and end, in player microseconds.
@@ -27,20 +27,54 @@ impl Editor {
             .collect()
     }
 
-    /// Splits the piece under `at`. Returns whether there was one to split.
-    pub fn split_at(&mut self, at: Ticks) -> bool {
-        if at <= self.start || at >= self.end || self.pieces.splits().contains(&at) {
-            return false;
+    /// Splits the piece under `at`, on its nearest keyframe when snapping is on. Returns
+    /// where the split landed, if there was a piece to split.
+    pub fn split_at(&mut self, at: Ticks) -> Option<Ticks> {
+        if at <= self.start || at >= self.end {
+            return None;
+        }
+        let piece = self
+            .pieces()
+            .into_iter()
+            .find(|piece| piece.start <= at && at < piece.end)?;
+        let at = self.snap_split(at, piece.start, piece.end);
+        if at <= piece.start || self.pieces.splits().contains(&at) {
+            return None;
         }
         self.pieces.split_at(at);
         self.result = None;
-        true
+        Some(at)
     }
 
     pub fn move_split(&mut self, from: Ticks, to: Ticks) {
-        let to = to.clamp(self.start + Ticks(1), self.end - Ticks(1));
+        let splits = self.splits();
+        let index = splits.iter().position(|&split| split == from);
+        let low = index
+            .and_then(|i| i.checked_sub(1))
+            .map_or(self.start, |i| splits[i]);
+        let high = index
+            .and_then(|i| splits.get(i + 1).copied())
+            .unwrap_or(self.end);
+        let to = self
+            .snap_split(to, low, high)
+            .clamp(self.start + Ticks(1), self.end - Ticks(1));
         self.pieces.move_split(from, to);
         self.result = None;
+    }
+
+    /// Where a split aimed at `target` between `low` and `high` lands: on the nearest
+    /// keyframe between them when snapping is on, so the piece after it starts losslessly.
+    fn snap_split(&self, target: Ticks, low: Ticks, high: Ticks) -> Ticks {
+        if !self.snap_to_keyframes {
+            return target;
+        }
+        keyframes::nearest_between(
+            self.index.keyframes(),
+            self.to_stream(target),
+            self.to_stream(low),
+            self.to_stream(high),
+        )
+        .map_or(target, |k| self.to_position(k))
     }
 
     pub fn remove_split(&mut self, at: Ticks) {

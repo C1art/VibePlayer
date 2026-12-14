@@ -18,7 +18,7 @@ pub(super) fn show(
     actions: &mut Vec<EditorAction>,
 ) {
     points(ui, editor, actions);
-    pieces(ui, editor, position);
+    pieces(ui, editor, position, actions);
     if !editor.is_audio_only() {
         cut_switches(ui, editor, actions);
     }
@@ -57,7 +57,12 @@ fn points(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
     });
 }
 
-fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
+fn pieces(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    position: Ticks,
+    actions: &mut Vec<EditorAction>,
+) {
     let pieces = editor.pieces();
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -67,7 +72,7 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
             .on_disabled_hover_text("Move the playhead inside the clip to split it")
             .clicked()
         {
-            editor.split_at(position);
+            actions.push(EditorAction::Split);
         }
         let several = pieces.len() > 1;
         let kept = several && editor.kept_at(position);
@@ -81,7 +86,7 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
             .on_disabled_hover_text("Split the clip first")
             .clicked()
         {
-            editor.toggle_piece(position);
+            actions.push(EditorAction::TogglePiece);
         }
         if several
             && button(ui, Kind::Ghost, None, "Join all")
@@ -120,8 +125,10 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
 fn cut_switches(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>) {
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 24.0;
-        if widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap start to keyframes")
-            .on_hover_text("Dragging the start sticks to keyframes, where a lossless cut can begin")
+        if widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap to keyframes")
+            .on_hover_text(
+                "The start and splits stick to keyframes, where a lossless cut can begin",
+            )
             .changed()
         {
             actions.push(EditorAction::PreferencesChanged);

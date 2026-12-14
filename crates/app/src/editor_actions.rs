@@ -82,8 +82,13 @@ impl VibePlayerApp {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        if editor.split_at(position) {
+        if let Some(split) = editor.split_at(position) {
             self.osd.show("Split");
+            if split != position
+                && let Some(session) = &mut self.session
+            {
+                session.player.seek(split, SeekMode::Exact);
+            }
         } else {
             self.osd.show("Move inside the clip to split it");
         }
@@ -169,6 +174,8 @@ impl VibePlayerApp {
                 }
             }
             EditorAction::ShowInFolder(path) => os::show_in_folder(&path),
+            EditorAction::Split => self.split_here(),
+            EditorAction::TogglePiece => self.toggle_piece_here(),
             other => {
                 let (Some(session), Some(editor)) = (&mut self.session, &mut self.editor) else {
                     return;
