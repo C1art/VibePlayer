@@ -58,6 +58,7 @@ fn export(source: &Path, out: &Path, segments: Vec<Segment>) -> ExportResult {
         files: vec![segments],
         audio: AudioEdits::default(),
         quality: VideoQuality::High,
+        options: export::OutputOptions::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }

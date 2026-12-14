@@ -146,6 +146,10 @@ pub(crate) struct Writer<'a> {
     needs_finish: Vec<bool>,
     reencoded_frames: usize,
     cancel: &'a AtomicBool,
+    /// Audio tracks moved against the picture by `audio_shift` (microseconds), with their
+    /// timebases.
+    shifted: Vec<Option<Timebase>>,
+    audio_shift: Ticks,
 }
 
 impl<'a> Writer<'a> {
@@ -188,7 +192,26 @@ impl<'a> Writer<'a> {
             needs_finish,
             reencoded_frames: 0,
             cancel,
+            shifted: Vec::new(),
+            audio_shift: Ticks::ZERO,
         }
+    }
+
+    /// Moves every audio track but the cut-on one later by `shift` (earlier when negative).
+    /// Shifted tracks must be re-encoded: their packets are restamped before decoding.
+    pub fn set_audio_shift(&mut self, shift: Ticks, cut_on: StreamIndex) {
+        self.audio_shift = shift;
+        self.shifted = self
+            .demuxer
+            .info()
+            .streams
+            .iter()
+            .map(|stream| {
+                (stream.kind == StreamKind::Audio && stream.index != cut_on)
+                    .then_some(stream.timebase)
+                    .flatten()
+            })
+            .collect();
     }
 
     pub fn select_streams(&mut self, streams: &[StreamIndex]) {
@@ -227,6 +250,8 @@ impl<'a> Writer<'a> {
             needs_finish,
             reencoded_frames,
             cancel,
+            shifted,
+            audio_shift,
         } = self;
         for output in outputs.iter_mut().flatten() {
             match output {
@@ -250,7 +275,11 @@ impl<'a> Writer<'a> {
         };
         lead_in::write_cues_on_screen(source, piece, subtitles, muxer)?;
         let decode_from = plan.reencode.map_or(plan.start, |head| head.decode_from);
-        demuxer.seek_stream(plan.stream, decode_from)?;
+        // Audio moved later comes from before the picture's start.
+        let lead = (*audio_shift)
+            .max(Ticks::ZERO)
+            .rescale(Timebase::MICROS, plan.timebase);
+        demuxer.seek_stream(plan.stream, decode_from - lead)?;
         // The seek can land on an earlier keyframe (formats that seek by decode time);
         // everything of the primary stream before the planned one is left out.
         let mut reached_start = false;
@@ -264,6 +293,11 @@ impl<'a> Writer<'a> {
             let Some(Some(output)) = outputs.get_mut(input_index.0) else {
                 continue;
             };
+            if let Some(Some(timebase)) = shifted.get(input_index.0) {
+                let shift = audio_shift.rescale(Timebase::MICROS, *timebase);
+                let (pts, dts) = (packet.pts(), packet.dts());
+                packet.set_timestamps(pts.map(|pts| pts + shift), dts.map(|dts| dts + shift));
+            }
             match output {
                 Output::Copy {
                     index,

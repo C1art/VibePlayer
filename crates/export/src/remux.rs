@@ -4,20 +4,22 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cut::{CutError, CutPlan, StreamIndex, Ticks, Timebase, VideoQuality};
-use media::{AudioEdits, Demuxer, Muxer, Speed, StreamDetails, StreamInfo, StreamKind};
+use cut::{CutError, CutPlan, StreamIndex, Ticks, Timebase};
+use media::{Decibels, Demuxer, Muxer, Rotation, Speed, StreamDetails, StreamInfo, StreamKind};
 
 use crate::ExportError;
-use crate::job::Segment;
+use crate::choices::{gif_style, max_size, output_indexes, target_bit_rate, wanted};
+use crate::job::{ExportRequest, LoudnessChange, MetadataKeep, OutputKind, Segment};
 use crate::lead_in::SubtitleOutput;
+use crate::loudness::normalizing_gain;
 use crate::merge::MergedAudio;
 use crate::piece::{PrimaryTrack, Writer};
 use crate::placement::Placement;
 use crate::reencode::Reencode;
 use crate::timeline;
-use crate::transcode::VideoReencode;
+use crate::transcode::{Look, VideoReencode};
 
-const DEFAULT_AUDIO_BIT_RATE: u64 = 192_000;
+pub(crate) const DEFAULT_AUDIO_BIT_RATE: u64 = 192_000;
 
 pub(crate) enum Output {
     Copy {
@@ -49,19 +51,19 @@ pub(crate) struct Remuxed {
     /// Of everything written, in microseconds.
     pub duration: Ticks,
     pub video_encoder: Option<&'static str>,
+    pub left_out_subtitles: usize,
 }
 
 /// Writes `segments` (one for a plain trim) in order. Joined segments have their audio
 /// re-encoded, because audio frames don't line up at the joins.
 pub(crate) fn remux(
-    source: &Path,
+    request: &ExportRequest,
     temp: &Path,
     segments: &[Segment],
-    audio: &AudioEdits,
-    quality: VideoQuality,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<Remuxed, ExportError> {
+    let (source, audio, options) = (&request.source, &request.audio, &request.options);
     let first = &segments.first().ok_or(CutError::EmptyRange)?.plan;
     let joined = segments.len() > 1;
     let speed_changed = segments
@@ -74,10 +76,16 @@ pub(crate) fn remux(
         .unwrap_or(Speed::NORMAL);
     let demuxer = Demuxer::open(source)?;
     let info = demuxer.info();
-    let transcoded = segments.iter().any(Segment::reencodes_video)
-        && info
-            .stream(first.stream)
-            .is_some_and(|stream| stream.kind == StreamKind::Video && !is_attached_picture(stream));
+    let cut_on_video = info
+        .stream(first.stream)
+        .is_some_and(|stream| stream.kind == StreamKind::Video && !is_attached_picture(stream));
+    let transcoded = cut_on_video
+        && (segments.iter().any(Segment::reencodes_video) || options.reencodes_video());
+    let audio_shift = if cut_on_video {
+        options.audio_shift
+    } else {
+        Ticks::ZERO
+    };
     // A re-encode can start on any frame, so every piece starts exactly where asked.
     let pieces: Vec<CutPlan> = segments
         .iter()
@@ -96,27 +104,42 @@ pub(crate) fn remux(
     let mut muxer = Muxer::create(temp)?;
     let mut outputs: Vec<Option<Output>> = Vec::new();
     let mut reencoded_audio = false;
+    let mut left_out_subtitles = 0;
     let merged_inputs = MergedAudio::inputs(&info, audio);
     let mut merged: Option<MergedAudio> = None;
+    let gain = |stream: StreamIndex| -> Result<Decibels, ExportError> {
+        if options.loudness == LoudnessChange::Normalize {
+            normalizing_gain(source, stream, segments, cancel)
+        } else {
+            Ok(Decibels(0))
+        }
+    };
     for stream in &info.streams {
         let Some(input_timebase) = stream.timebase else {
             outputs.push(None);
             continue;
         };
-        let edit = audio.get(stream.index);
-        let output = if stream.kind == StreamKind::Audio && edit.is_removed() {
+        let output = if !wanted(stream, first.stream, audio, options) {
             None
         } else if transcoded && stream.index == first.stream {
-            Some(Output::Transcode(Box::new(VideoReencode::open(
+            let look = Look {
+                crop: segments[0].crop,
+                turn: options.turn,
+                max_size: max_size(options),
+                quality: request.quality,
+                bit_rate: target_bit_rate(&info, audio, options, segments),
+                gif: gif_style(source, &demuxer, segments, options)?,
+            };
+            let reencode = VideoReencode::open(
                 &demuxer,
                 &mut muxer,
                 stream.index,
                 extension,
                 video_frame_rate(stream),
-                segments[0].crop,
                 slowest,
-                quality,
-            )?)))
+                look,
+            )?;
+            Some(Output::Transcode(Box::new(reencode)))
         } else if speed_changed && stream.kind == StreamKind::Video && !is_attached_picture(stream)
         {
             // Another video track would play at the wrong speed.
@@ -126,13 +149,20 @@ pub(crate) fn remux(
             // The merged track takes the place of the first of the tracks it mixes.
             let mix = match &mut merged {
                 Some(mix) => mix,
-                None => merged.insert(MergedAudio::new(
-                    &demuxer,
-                    &mut muxer,
-                    &info,
-                    merged_inputs.clone(),
-                    DEFAULT_AUDIO_BIT_RATE,
-                )?),
+                None => {
+                    let mut mix = MergedAudio::new(
+                        &demuxer,
+                        &mut muxer,
+                        &info,
+                        merged_inputs.clone(),
+                        DEFAULT_AUDIO_BIT_RATE,
+                    )?;
+                    mix.gains = merged_inputs
+                        .iter()
+                        .map(|input| gain(*input))
+                        .collect::<Result<_, _>>()?;
+                    merged.insert(mix)
+                }
             };
             mix.slot(stream.index).map(|slot| Output::Merged {
                 slot,
@@ -141,6 +171,7 @@ pub(crate) fn remux(
         } else if stream.kind == StreamKind::Audio
             && (joined
                 || speed_changed
+                || options.reencodes_audio()
                 || segments
                     .iter()
                     .any(|segment| segment.changes_level(stream.index))
@@ -148,7 +179,7 @@ pub(crate) fn remux(
         {
             reencoded_audio = true;
             let bit_rate = stream.bit_rate.unwrap_or(DEFAULT_AUDIO_BIT_RATE);
-            let reencode = Reencode::open(
+            let mut reencode = Reencode::open(
                 &demuxer,
                 &mut muxer,
                 stream.index,
@@ -156,18 +187,31 @@ pub(crate) fn remux(
                 bit_rate,
                 joined,
             )?;
+            reencode.gain = gain(stream.index)?;
             Some(Output::Encode(Box::new(reencode)))
+        } else if !muxer.can_hold(&demuxer, stream.index)
+            && (stream.kind != StreamKind::Audio && stream.index != first.stream)
+        {
+            // Tracks the format has no place for (e.g. image subtitles in MP4) stay behind.
+            left_out_subtitles += usize::from(stream.kind == StreamKind::Subtitle);
+            None
         } else {
             match muxer.add_copied_stream(&demuxer, stream.index) {
                 Ok(index) if is_attached_picture(stream) => Some(Output::Picture {
                     index,
                     written: false,
                 }),
-                Ok(index) => Some(Output::Copy {
-                    index,
-                    input_timebase,
-                    output_timebase: input_timebase,
-                }),
+                Ok(index) => {
+                    if stream.kind == StreamKind::Video && options.turn != Rotation::None {
+                        let own = demuxer.stream_params(stream.index)?.view().rotation();
+                        muxer.set_rotation(index, own.then(options.turn))?;
+                    }
+                    Some(Output::Copy {
+                        index,
+                        input_timebase,
+                        output_timebase: input_timebase,
+                    })
+                }
                 // Data streams some containers can't carry aren't worth failing the export.
                 Err(_) if stream.kind == StreamKind::Other => None,
                 Err(error) => return Err(error.into()),
@@ -175,13 +219,22 @@ pub(crate) fn remux(
         };
         outputs.push(output);
     }
-    muxer.copy_metadata(&demuxer);
-    let timed: Vec<(&CutPlan, Speed)> = pieces
-        .iter()
-        .zip(segments)
-        .map(|(plan, segment)| (plan, segment.speed))
-        .collect();
-    muxer.set_chapters(&timeline::chapters(&info.chapters, &timed))?;
+    let gif = matches!(options.kind, OutputKind::Gif { .. });
+    if options.metadata == MetadataKeep::Strip {
+        for index in output_indexes(&outputs, merged.as_ref()) {
+            muxer.keep_only_language(index)?;
+        }
+    } else if !gif {
+        muxer.copy_metadata(&demuxer);
+    }
+    if !gif {
+        let timed: Vec<(&CutPlan, Speed)> = pieces
+            .iter()
+            .zip(segments)
+            .map(|(plan, segment)| (plan, segment.speed))
+            .collect();
+        muxer.set_chapters(&timeline::chapters(&info.chapters, &timed))?;
+    }
     muxer.write_header()?;
     for output in outputs.iter_mut().flatten() {
         match output {
@@ -244,6 +297,7 @@ pub(crate) fn remux(
         source, demuxer, muxer, outputs, merged, subtitles, primary, cancel,
     );
     writer.select_streams(&mapped);
+    writer.set_audio_shift(audio_shift, first.stream);
 
     let durations: Vec<Ticks> = pieces
         .iter()
@@ -284,6 +338,7 @@ pub(crate) fn remux(
         video,
         duration: offset,
         video_encoder: transcode.map(|(_, name)| name),
+        left_out_subtitles,
     })
 }
 

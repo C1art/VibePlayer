@@ -7,7 +7,7 @@ use std::thread;
 use crossbeam::channel::{self, Receiver};
 use cut::{Crop, CutPlan, StreamIndex, Ticks, VideoQuality};
 
-use media::{AudioEdits, Speed};
+use media::{AudioEdits, Rotation, Speed};
 
 use crate::ExportError;
 use crate::naming::{numbered, temp_path};
@@ -26,6 +26,76 @@ pub struct ExportRequest {
     pub audio: AudioEdits,
     /// For files whose video is re-encoded.
     pub quality: VideoQuality,
+    pub options: OutputOptions,
+}
+
+/// What comes out, and what is done to the export as a whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputOptions {
+    pub kind: OutputKind,
+    /// On top of the source's own turn. Copied video is only tagged with it.
+    pub turn: Rotation,
+    pub size: SizeLimit,
+    /// Moves the audio later (positive) or earlier against the picture, in microseconds.
+    pub audio_shift: Ticks,
+    pub loudness: LoudnessChange,
+    pub metadata: MetadataKeep,
+    pub subtitles: SubtitleKeep,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutputKind {
+    #[default]
+    Video,
+    /// The audio tracks alone; the segments are planned on one of them.
+    AudioOnly,
+    /// The cut-on video alone, as an animated GIF.
+    Gif { frame_rate: u32, long_side: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SizeLimit {
+    #[default]
+    Original,
+    /// Scaled down to this many lines on the shorter side ("720p").
+    ShortSide(u32),
+    /// Re-encoded at the bit rate that makes each file about this many bytes.
+    FileSize(u64),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoudnessChange {
+    #[default]
+    Keep,
+    /// Every audio track brought to a common loudness, peaks kept from clipping.
+    Normalize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MetadataKeep {
+    #[default]
+    Keep,
+    /// Titles, dates, places, camera details and data tracks left out; languages kept.
+    Strip,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubtitleKeep {
+    #[default]
+    Keep,
+    Drop,
+}
+
+impl OutputOptions {
+    /// Whether the whole video is re-encoded whatever the pieces do.
+    pub fn reencodes_video(&self) -> bool {
+        self.size != SizeLimit::Original || matches!(self.kind, OutputKind::Gif { .. })
+    }
+
+    /// Whether every kept audio track is re-encoded whatever the pieces do.
+    pub fn reencodes_audio(&self) -> bool {
+        self.audio_shift != Ticks::ZERO || self.loudness == LoudnessChange::Normalize
+    }
 }
 
 /// A stretch of the source and what is done to it. A file whose segments crop or change
@@ -107,6 +177,8 @@ pub struct ExportResult {
     pub video_encoder: Option<&'static str>,
     /// Of everything written, in microseconds.
     pub duration: Ticks,
+    /// Subtitle tracks the output format can't carry.
+    pub left_out_subtitles: usize,
 }
 
 pub enum Progress {
@@ -206,6 +278,7 @@ pub fn run(
         reencoded_frames: 0,
         video_encoder: None,
         duration: Ticks::ZERO,
+        left_out_subtitles: 0,
     };
     for (number, (segments, output)) in request.files.iter().zip(&outputs).enumerate() {
         let report = |fraction: f32| progress((number as f32 + fraction) / count);
@@ -225,6 +298,7 @@ pub fn run(
         result.reencoded_frames += written.reencoded_frames;
         result.video_encoder = result.video_encoder.or(written.video_encoder);
         result.duration = result.duration + written.duration;
+        result.left_out_subtitles = result.left_out_subtitles.max(written.left_out_subtitles);
     }
     Ok(result)
 }
@@ -253,16 +327,7 @@ fn write(
     progress: &dyn Fn(f32),
 ) -> Result<ExportResult, ExportError> {
     let temp = temp_path(output);
-    let result = remux(
-        &request.source,
-        &temp,
-        segments,
-        &request.audio,
-        request.quality,
-        cancel,
-        progress,
-    )
-    .and_then(|remuxed| {
+    let result = remux(request, &temp, segments, cancel, progress).and_then(|remuxed| {
         let duration = verify(&temp, remuxed.streams, remuxed.video, remuxed.duration)?;
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
@@ -277,6 +342,7 @@ fn write(
             reencoded_frames: remuxed.reencoded_frames,
             video_encoder: remuxed.video_encoder,
             duration,
+            left_out_subtitles: remuxed.left_out_subtitles,
         })
     });
     if result.is_err() {

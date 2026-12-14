@@ -70,6 +70,7 @@ fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, layout: PieceLayout) 
         files,
         audio: AudioEdits::default(),
         quality: cut::VideoQuality::default(),
+        options: export::OutputOptions::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }

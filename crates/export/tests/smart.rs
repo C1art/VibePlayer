@@ -90,6 +90,7 @@ fn smart_cut(name: &str, start: f64, end: f64, out: &str) -> (PathBuf, ExportRes
         files: vec![vec![export::Segment::plain(plan)]],
         audio: media::AudioEdits::default(),
         quality: cut::VideoQuality::default(),
+        options: export::OutputOptions::default(),
     };
     let result = export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap();
     (output, result)
@@ -199,6 +200,7 @@ fn smart_cut_refuses_codecs_it_cannot_encode() {
         files: vec![vec![export::Segment::plain(plan)]],
         audio: media::AudioEdits::default(),
         quality: cut::VideoQuality::default(),
+        options: export::OutputOptions::default(),
     };
     let result = export::run(&request, &AtomicBool::new(false), &|_| {});
     assert!(

@@ -2,8 +2,8 @@
 
 use cut::{Crop, StreamIndex, Ticks, Timebase, VideoQuality};
 use media::{
-    Demuxer, HardwareDecoding, Muxer, Packet, Speed, TargetCodec, TranscodeSettings, VideoDecoder,
-    VideoOptions, VideoTranscoder,
+    Demuxer, GifStyle, HardwareDecoding, MaxSize, Muxer, Packet, Rotation, Speed, TargetCodec,
+    TranscodeSettings, VideoDecoder, VideoOptions, VideoTranscoder,
 };
 
 use crate::ExportError;
@@ -27,27 +27,44 @@ pub(crate) struct VideoReencode {
     last_pts: Option<Ticks>,
 }
 
+/// What the re-encoded picture looks like, for the whole file.
+#[derive(Clone, Debug)]
+pub(crate) struct Look {
+    /// The first piece's, which sets the picture size.
+    pub crop: Option<Crop>,
+    pub turn: Rotation,
+    pub max_size: Option<MaxSize>,
+    pub quality: VideoQuality,
+    pub bit_rate: Option<u64>,
+    pub gif: Option<GifStyle>,
+}
+
 impl VideoReencode {
-    /// `crop` is the first piece's, which sets the picture size; `slowest` is the speed of
-    /// the slowest piece, which sets the frame rate.
-    #[allow(clippy::too_many_arguments)]
+    /// `slowest` is the speed of the slowest piece, which sets the frame rate.
     pub fn open(
         demuxer: &Demuxer,
         muxer: &mut Muxer,
         input: StreamIndex,
         extension: &str,
         frame_rate: Option<(i32, i32)>,
-        crop: Option<Crop>,
         slowest: Speed,
-        quality: VideoQuality,
+        look: Look,
     ) -> Result<VideoReencode, ExportError> {
         let params = demuxer.stream_params(input)?;
         let input_timebase = params.timebase();
+        let rate = match &look.gif {
+            Some(gif) => (i32::try_from(gif.frame_rate).unwrap_or(15).max(1), 1),
+            None => output_rate(frame_rate, slowest),
+        };
         let settings = TranscodeSettings {
             codec: TargetCodec::for_source(&params, extension),
-            quality,
-            crop,
-            frame_rate: Some(output_rate(frame_rate, slowest)),
+            quality: look.quality,
+            bit_rate: look.bit_rate,
+            turn: look.turn,
+            max_size: look.max_size,
+            gif: look.gif,
+            crop: look.crop,
+            frame_rate: Some(rate),
             timebase: ENCODER_TIMEBASE,
             global_header: muxer.needs_global_header(),
         };
