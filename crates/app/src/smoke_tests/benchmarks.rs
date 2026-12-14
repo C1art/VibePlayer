@@ -205,7 +205,9 @@ fn export_speed() {
             let request = ExportRequest {
                 source: path.clone(),
                 output: output.clone(),
-                plan,
+                pieces: vec![plan],
+                layout: export::PieceLayout::Joined,
+                video: export::VideoEdits::default(),
                 audio: audio.clone(),
             };
             match export::run(&request, &AtomicBool::new(false), &|_| {}) {

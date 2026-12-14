@@ -2,23 +2,27 @@
 
 ## Project
 
-VibePlayer: a light Windows 11 video player in Rust with a bare-bones lossless clip trimmer. Its main job is quality playback; its second is fast clip cutting. It is not a video editor.
+VibePlayer: a light Windows 11 video and music player in Rust with a simple, mostly lossless clip editor. Its main job is quality playback; its second is fast clip cutting. It is a player first: the editor stays small, opens only on request, and never slows the player.
 
 - **Player** (default): opens straight to the video; controls auto-hide. Play/pause, skip ±, frame step, playback speed, volume/mute, audio track, embedded subtitle track, fullscreen, media keys, HDR, and a file info panel (container, codecs, resolution, frame rate, bitrate, duration, metadata).
-- **Editor** (via "Edit"): trim one clip with in/out points (keyframes and the audio waveform shown on the timeline, optional snapping), adjust volume and a basic audio EQ, export. Optional smart cut for a frame-accurate start. Nothing else. EQ exists only here; the player has plain volume.
+- **Editor** (via "Edit"), for one file at a time:
+  - **Trim and snip:** in/out points, plus splits that cut the clip into pieces, each kept or dropped (keyframes and the audio waveform shown on the timeline, optional snapping). Kept pieces export as one file (the default) or as separate files. Optional smart cut for frame-accurate starts.
+  - **Crop** to a rectangle (free or a fixed aspect) and **speed** (a multiplier, pitch kept). Both re-encode the whole video.
+  - **Audio:** per-track volume, a basic EQ, removal, and merging tracks into one.
+  - Nothing else. EQ exists only here; the player has plain volume.
 - **Installer:** Inno Setup installer and uninstaller; registers file types so the user can choose VibePlayer to open videos.
 - **Update check:** looks for a newer GitHub release of `c1art/vibeplayer` and offers "Update", "Ask later" or "Skip this version".
 
 Priorities, in order: lightweight (fast startup, low idle CPU and memory), clean modern UI, features. When in doubt, leave it out.
 
-Out of scope: joining files, speed changes in export, playlists, adding or editing subtitles, any other editing.
+Out of scope: joining different files, playlists, adding or editing subtitles, effects, transitions, text, and any other editing.
 
 ## Stack
 
 - Rust stable, edition 2024, target `x86_64-pc-windows-msvc`
 - UI: `egui` / `eframe`
 - GPU: `wgpu` (DX12, Vulkan fallback), WGSL shaders
-- Media: FFmpeg (GPL build, for `libx264`/`libx265` in smart cut) via our own safe wrapper over `ffmpeg-sys-next`, including `libavfilter`
+- Media: FFmpeg (GPL build, for `libx264`/`libx265` in smart cut and re-encoding) via our own safe wrapper over `ffmpeg-sys-next`, including `libavfilter`; re-encoding uses the GPU's encoder (NVENC, Quick Sync, AMF) when it opens, else `libx264`/`libx265`
 - Audio: `cpal` output; resampling, downmix, speed (`atempo`) and EQ run in `libavfilter`
 - Concurrency: `crossbeam` channels and queues
 - Persistence: `serde` + `serde_json`
@@ -38,8 +42,8 @@ Cargo workspace. Dependencies flow downward only; `cut` and `library` never depe
 - `crates/render/` — wgpu presentation, color conversion, HDR; shaders in `render/shaders/*.wgsl`
 - `crates/audio/` — cpal output, resampling, volume, downmix, EQ (editor preview only)
 - `crates/thumbnails/` — background seek-bar previews with a bounded cache
-- `crates/cut/` — cut planning: in/out points, keyframe snapping, timestamp rebasing (pure logic, no I/O); also the shared time types (`Ticks`, `Timebase`, `StreamIndex`)
-- `crates/export/` — runs a cut plan through `media`: stream copy, smart-cut head re-encode, audio-only re-encode for volume/EQ, verification
+- `crates/cut/` — cut planning: in/out points, pieces, keyframe snapping, timestamp rebasing (pure logic, no I/O); also the shared time types (`Ticks`, `Timebase`, `StreamIndex`)
+- `crates/export/` — runs cut plans through `media`: stream copy, smart-cut heads, joining pieces, full video re-encode for crop/speed, audio re-encode, verification
 - `crates/update/` — release check, version comparison, ask-later and skipped-version rules, installer download
 - `crates/library/` — settings, recents, resume positions, cut sessions, update preferences in `%APPDATA%\VibePlayer`
 - `vendor/egui-wgpu/` — egui-wgpu patched for HDR (scRGB) output; see `vendor/README.md` before upgrading egui
@@ -72,7 +76,9 @@ After every change, in order: format, lint, test the changed crate. Test the who
 - **Color:** use the stream's own matrix, primaries, transfer and range. HDR passes through as scRGB `Rgba16Float` or is tone mapped to SDR.
 - **Subtitles:** embedded tracks only, text and bitmap. Never load, add or edit subtitle files.
 - **Export:**
-  - Video packets are copied byte-for-byte. The one exception is the opt-in smart cut (H.264/HEVC): frames from the start up to the next keyframe are re-encoded (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many. Audio is copied unless volume or EQ changed; then only audio is re-encoded, and the export screen says so.
+  - Video packets are copied byte-for-byte unless the user asks for crop or speed. The opt-in smart cut (H.264/HEVC) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
+  - Crop or speed re-encode the whole video (GPU encoder if one opens, else CPU) at a quality the user picks. The editor says plainly, before export, that the video will be re-encoded and why; it never re-encodes without saying so.
+  - Audio is copied unless volume, EQ, speed or merging change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
   - The UI shows where each cut actually lands before export. Never move a cut point silently.
   - Keep every stream (subtitles included), metadata and chapters unless the user drops them. Rebase timestamps to zero.
   - Write to a temp file, verify by probing, then rename. Never overwrite a source.

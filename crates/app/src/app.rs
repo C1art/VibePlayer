@@ -545,10 +545,14 @@ impl VibePlayerApp {
             return false;
         };
         let full_area = area;
+        // Room around the picture for the crop handles.
         let area = if self.editor.is_some() {
             Rect::from_min_max(
-                area.min,
-                egui::pos2(area.right(), area.bottom() - editor::height(area.width())),
+                area.min + egui::vec2(0.0, 12.0),
+                egui::pos2(
+                    area.right(),
+                    area.bottom() - editor::height(area.width()) - 12.0,
+                ),
             )
         } else {
             area
@@ -559,6 +563,9 @@ impl VibePlayerApp {
             .map(|frame| video_view::fit(area, frame.display_aspect()));
         if let Some(rect) = video_rect {
             video_view::paint(ui, rect);
+            if let Some(editor) = &mut self.editor {
+                editor::show_crop(ui, rect, editor);
+            }
         } else if opened.video.is_none() {
             paint_audio_only(ui, area, &opened.info, session.cover());
         }

@@ -152,6 +152,26 @@ impl CutPlan {
         pts < self.end || dts.is_some_and(|dts| dts < self.end)
     }
 
+    /// Where decoding must begin: the keyframe the cut or its re-encoded head starts from.
+    pub fn decode_from(&self) -> Ticks {
+        self.reencode.map_or(self.start, |head| head.decode_from)
+    }
+
+    /// The plan when the whole video is re-encoded: it starts exactly where asked (or at the
+    /// first picture, if asked before it), decoding from the keyframe before.
+    pub fn exact(&self) -> CutPlan {
+        let start = self.start.max(self.requested_start);
+        CutPlan {
+            start,
+            reencode: (start != self.decode_from()).then_some(ReencodedHead {
+                decode_from: self.decode_from(),
+                until: self.end,
+                frames: 0,
+            }),
+            ..*self
+        }
+    }
+
     /// Where byte-for-byte copying of the primary stream begins.
     pub fn copy_from(&self) -> Ticks {
         self.reencode.map_or(self.start, |head| head.until)
@@ -208,6 +228,31 @@ mod tests {
         assert_eq!(
             request.plan_from_first_keyframe(Ticks(3_000)),
             Err(CutError::EmptyRange)
+        );
+    }
+
+    #[test]
+    fn an_exact_plan_starts_where_asked_and_decodes_from_the_keyframe() {
+        let request = TrimRequest {
+            stream: StreamIndex(0),
+            timebase: Timebase::MILLIS,
+            start: Ticks(1_520),
+            end: Ticks(3_000),
+        };
+        let exact = request.plan(Some(Ticks(1_000))).unwrap().exact();
+        assert_eq!(exact.start, Ticks(1_520));
+        assert_eq!(exact.decode_from(), Ticks(1_000));
+        let on_keyframe = TrimRequest {
+            start: Ticks(1_000),
+            ..request
+        };
+        assert_eq!(
+            on_keyframe
+                .plan(Some(Ticks(1_000)))
+                .unwrap()
+                .exact()
+                .reencode,
+            None
         );
     }
 

@@ -1,9 +1,11 @@
-//! The editor's status line: what the planned cut will do, in one sentence.
+//! The editor's status line: what the export will do, in one sentence.
 
-use cut::{Ticks, Timebase};
+use ::export::PieceLayout;
+use cut::Ticks;
 use eframe::egui;
 
 use super::Editor;
+use super::export::{CutView, PlanError, Plans};
 use super::panel::{clock, seconds};
 use crate::theme;
 
@@ -13,105 +15,162 @@ pub(super) struct Status {
     pub color: egui::Color32,
 }
 
-/// What the cut means for a file without video: it starts on a whole audio frame.
-fn audio_status(plan: Option<&Result<cut::CutPlan, cut::CutError>>) -> Status {
-    match plan {
-        None => Status {
-            text: "Reading the audio around the start…".into(),
-            color: theme::TEXT_DIM,
-        },
-        Some(Err(error)) => Status {
-            text: format!("Can't cut here: {error}."),
-            color: theme::DANGER,
-        },
-        Some(Ok(plan)) => {
-            let shift = seconds(plan.start_shift().rescale(plan.timebase, Timebase::MICROS));
-            if shift > 0.0005 {
-                Status {
-                    text: format!(
-                        "Starts on the audio frame {shift:.3} s before your start, so nothing is re-encoded."
-                    ),
-                    color: theme::keyframe(),
-                }
-            } else if shift < -0.0005 {
-                Status {
-                    text: format!(
-                        "Starts on the first audio frame, {:.3} s after your start.",
-                        -shift
-                    ),
-                    color: theme::keyframe(),
-                }
-            } else {
-                Status {
-                    text: "Starts exactly at your start.".into(),
-                    color: theme::SUCCESS,
-                }
-            }
+impl Status {
+    fn new(text: impl Into<String>, color: egui::Color32) -> Status {
+        Status {
+            text: text.into(),
+            color,
         }
     }
 }
 
-pub(super) fn status(
-    editor: &Editor,
-    plan: Option<&Result<cut::CutPlan, cut::CutError>>,
-    reencoded_until: Option<Ticks>,
-) -> Status {
-    if editor.is_audio_only() {
-        return audio_status(plan);
+pub(super) fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
+    let mut status = match plans {
+        None if editor.is_audio_only() => {
+            Status::new("Reading the audio around the cuts…", theme::TEXT_DIM)
+        }
+        None => Status::new("Finding the keyframes around the cuts…", theme::TEXT_DIM),
+        Some(Err(PlanError::NothingKept)) => Status::new(
+            "Every piece is dropped: keep at least one to export.",
+            theme::DANGER,
+        ),
+        Some(Err(error)) => Status::new(format!("Can't cut here: {error}."), theme::DANGER),
+        Some(Ok(_)) if editor.reencodes() => reencode(editor),
+        Some(Ok(_)) => match cuts {
+            [cut] if editor.is_audio_only() => audio_cut(cut),
+            [cut] => video_cut(cut),
+            _ => pieces(editor, cuts),
+        },
+    };
+    let joined = cuts.len() > 1 && editor.piece_layout() == PieceLayout::Joined;
+    if joined && plans.is_some_and(Result::is_ok) && !editor.reencodes() {
+        status
+            .text
+            .push_str(" Audio is re-encoded to join the pieces.");
     }
-    match plan {
-        None => Status {
-            text: "Finding the keyframes around the start…".into(),
-            color: theme::TEXT_DIM,
-        },
-        Some(Err(error)) => Status {
-            text: format!("Can't cut here: {error}."),
-            color: theme::DANGER,
-        },
-        Some(Ok(plan)) => match (plan.reencode, reencoded_until) {
-            (Some(head), Some(until)) => {
-                let span = seconds(until - editor.start);
-                let text = if until >= editor.end {
-                    format!(
-                        "Frame-accurate. The whole clip is re-encoded ({} frames, {span:.2} s) because it ends before the next keyframe.",
-                        head.frames
-                    )
-                } else {
-                    format!(
-                        "Frame-accurate. Re-encodes {} frames ({span:.2} s) up to the keyframe at {}; the rest is copied.",
-                        head.frames,
-                        clock(until)
-                    )
-                };
-                Status {
-                    text,
-                    color: theme::smart(),
-                }
-            }
-            _ if plan.start_shift() < Ticks::ZERO => Status {
-                text: format!(
-                    "Starts at the first keyframe at {}, {:.3} s after your start: nothing \
-                     before it can be decoded.",
-                    clock(editor.plan_start_position(plan)),
-                    seconds(Ticks(-plan.start_shift().0).rescale(plan.timebase, Timebase::MICROS))
-                ),
-                color: theme::keyframe(),
-            },
-            _ if plan.start_shift() > Ticks::ZERO => {
-                let shift = plan.start_shift().rescale(plan.timebase, Timebase::MICROS);
-                Status {
-                    text: format!(
-                        "Starts at the keyframe at {}, {:.3} s before your start, so nothing is re-encoded.",
-                        clock(editor.plan_start_position(plan)),
-                        seconds(shift)
-                    ),
-                    color: theme::keyframe(),
-                }
-            }
-            _ => Status {
-                text: "Starts exactly on a keyframe. Video is copied untouched.".into(),
-                color: theme::SUCCESS,
-            },
-        },
+    status
+}
+
+/// Why the whole video (or, without one, the audio) is re-encoded.
+fn reencode(editor: &Editor) -> Status {
+    let reason = match (editor.crop().is_some(), editor.is_audio_only()) {
+        (true, _) if editor.speed() != media::Speed::NORMAL => "crop and speed change",
+        (true, _) => "crop",
+        (false, _) => "speed change",
+    };
+    let text = if editor.is_audio_only() {
+        format!("Re-encodes the audio for the {reason}.")
+    } else {
+        format!("Re-encodes the video for the {reason}; every cut is exact.")
+    };
+    Status::new(text, theme::smart())
+}
+
+/// A file without video starts on a whole audio frame.
+fn audio_cut(cut: &CutView) -> Status {
+    let shift = seconds(cut.requested - cut.start);
+    if shift > 0.0005 {
+        Status::new(
+            format!(
+                "Starts on the audio frame {shift:.3} s before your start, so nothing is re-encoded."
+            ),
+            theme::keyframe(),
+        )
+    } else if shift < -0.0005 {
+        Status::new(
+            format!(
+                "Starts on the first audio frame, {:.3} s after your start.",
+                -shift
+            ),
+            theme::keyframe(),
+        )
+    } else {
+        Status::new("Starts exactly at your start.", theme::SUCCESS)
+    }
+}
+
+fn video_cut(cut: &CutView) -> Status {
+    if let Some(until) = cut.reencoded_until {
+        let span = seconds(until - cut.start);
+        let text = if until >= cut.end {
+            format!(
+                "Frame-accurate. The whole clip is re-encoded ({} frames, {span:.2} s) because \
+                 it ends before the next keyframe.",
+                cut.reencoded_frames
+            )
+        } else {
+            format!(
+                "Frame-accurate. Re-encodes {} frames ({span:.2} s) up to the keyframe at {}; \
+                 the rest is copied.",
+                cut.reencoded_frames,
+                clock(until)
+            )
+        };
+        return Status::new(text, theme::smart());
+    }
+    let shift = cut.requested - cut.start;
+    if shift < Ticks::ZERO {
+        Status::new(
+            format!(
+                "Starts at the first keyframe at {}, {:.3} s after your start: nothing before \
+                 it can be decoded.",
+                clock(cut.start),
+                -seconds(shift)
+            ),
+            theme::keyframe(),
+        )
+    } else if shift > Ticks::ZERO {
+        Status::new(
+            format!(
+                "Starts at the keyframe at {}, {:.3} s before your start, so nothing is \
+                 re-encoded.",
+                clock(cut.start),
+                seconds(shift)
+            ),
+            theme::keyframe(),
+        )
+    } else {
+        Status::new(
+            "Starts exactly on a keyframe. Video is copied untouched.",
+            theme::SUCCESS,
+        )
+    }
+}
+
+/// Several kept stretches, each starting on its own keyframe or smart-cut head.
+fn pieces(editor: &Editor, cuts: &[CutView]) -> Status {
+    let count = cuts.len();
+    let frames: u32 = cuts.iter().map(|cut| cut.reencoded_frames).sum();
+    if frames > 0 {
+        return Status::new(
+            format!(
+                "Frame-accurate. Re-encodes {frames} frames at the starts of the {count} \
+                 pieces; the rest is copied."
+            ),
+            theme::smart(),
+        );
+    }
+    let moved = cuts.iter().filter(|cut| cut.start != cut.requested).count();
+    let unit = if editor.is_audio_only() {
+        "an audio frame"
+    } else {
+        "a keyframe"
+    };
+    match moved {
+        0 if editor.is_audio_only() => Status::new(
+            format!("{count} pieces, each starting exactly at its cut."),
+            theme::SUCCESS,
+        ),
+        0 => Status::new(
+            format!("{count} pieces, each starting on a keyframe. Video is copied untouched."),
+            theme::SUCCESS,
+        ),
+        _ => Status::new(
+            format!(
+                "{moved} of {count} pieces start on {unit} next to your cut, as the timeline marks, \
+                 so nothing is re-encoded."
+            ),
+            theme::keyframe(),
+        ),
     }
 }

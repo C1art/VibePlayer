@@ -19,6 +19,7 @@ mod rotation;
 mod sample_convert;
 mod subtitle;
 mod thumbnail;
+mod transcode;
 mod video;
 mod video_frame;
 
@@ -39,6 +40,7 @@ pub use rotation::Rotation;
 pub use sample_convert::SampleConverter;
 pub use subtitle::{Subtitle, SubtitleBitmap, SubtitleContent, SubtitleDecoder};
 pub use thumbnail::{RgbaImage, ThumbnailExtractor};
+pub use transcode::{TargetCodec, TranscodeSettings, VideoTranscoder};
 pub use video::VideoDecoder;
 pub use video_frame::{HardwareDecoding, PlaneLayout, VideoFrame, VideoOptions};
 

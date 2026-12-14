@@ -1,12 +1,14 @@
 //! Mixes several audio tracks of the source into one encoded track.
 
-use cut::{CutPlan, SampleRate, StreamIndex, Ticks, Timebase};
+use cut::{SampleRate, StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEdits, AudioEffects, AudioEncoder, AudioMixer, AudioTarget, Demuxer,
     MediaInfo, Muxer, Packet, SampleConverter, Speed, StreamDetails, StreamKind,
 };
 
 use crate::ExportError;
+use crate::placement::{Placement, next_audio_position};
+use crate::reencode::drain;
 
 /// How long the mix waits for a track that is behind in the file before treating its
 /// missing part as silence.
@@ -18,12 +20,18 @@ pub(crate) struct MergedAudio {
     pub output_timebase: Timebase,
     /// The source streams mixed, by mixer slot.
     inputs: Vec<StreamIndex>,
+    /// By mixer slot.
+    effects: Vec<AudioEffects>,
+    mix_target: AudioTarget,
+    /// Opened for each piece, trimmed to it.
     decoders: Vec<AudioDecoder>,
     mixer: AudioMixer,
     converter: SampleConverter,
     encoder: AudioEncoder,
     sample_rate: i64,
     next_sample: Option<i64>,
+    /// The current piece's; the mixer lines tracks up by media time.
+    speed: Speed,
 }
 
 impl MergedAudio {
@@ -50,7 +58,6 @@ impl MergedAudio {
         info: &MediaInfo,
         inputs: Vec<StreamIndex>,
         audio: &AudioEdits,
-        plan: &CutPlan,
         default_bit_rate: u64,
     ) -> Result<MergedAudio, ExportError> {
         let channels = |stream: StreamIndex| match info.stream(stream).map(|s| &s.details) {
@@ -80,18 +87,17 @@ impl MergedAudio {
             layout: target.layout.clone(),
             frame_size: None,
         };
-        let mut decoders = Vec::with_capacity(inputs.len());
-        for stream in &inputs {
-            let edit = audio.get(*stream);
-            let effects = AudioEffects {
-                gain: edit.gain,
-                equalizer: edit.equalizer,
-                trim: Some(plan.range_in(Timebase::MICROS)),
-                ..AudioEffects::default()
-            };
-            let params = demuxer.stream_params(*stream)?;
-            decoders.push(AudioDecoder::new(params, mix_target.clone(), effects)?);
-        }
+        let effects = inputs
+            .iter()
+            .map(|stream| {
+                let edit = audio.get(*stream);
+                AudioEffects {
+                    gain: edit.gain,
+                    equalizer: edit.equalizer,
+                    ..AudioEffects::default()
+                }
+            })
+            .collect();
         let index = muxer.add_encoded_stream(&mut encoder, demuxer, lead)?;
         Ok(MergedAudio {
             index,
@@ -104,9 +110,12 @@ impl MergedAudio {
             converter: SampleConverter::new(&target)?,
             sample_rate: i64::from(target.sample_rate.max(1)),
             inputs,
-            decoders,
+            effects,
+            mix_target,
+            decoders: Vec::new(),
             encoder,
             next_sample: None,
+            speed: Speed::NORMAL,
         })
     }
 
@@ -114,29 +123,55 @@ impl MergedAudio {
         self.inputs.iter().position(|input| *input == stream)
     }
 
+    /// Starts a new piece: each track decoded afresh, trimmed to it, into an empty mix.
+    pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
+        self.decoders.clear();
+        self.speed = piece.speed;
+        for (stream, effects) in self.inputs.iter().zip(&self.effects) {
+            let effects = AudioEffects {
+                trim: Some(piece.range()),
+                speed: piece.speed,
+                ..*effects
+            };
+            let params = demuxer.stream_params(*stream)?;
+            self.decoders
+                .push(AudioDecoder::new(params, self.mix_target.clone(), effects)?);
+        }
+        self.mixer = AudioMixer::new(
+            self.mix_target.channel_count(),
+            SampleRate(self.mix_target.sample_rate),
+            self.inputs.len(),
+        );
+        Ok(())
+    }
+
     /// Decodes a packet of one track into the mix and encodes whatever the mix has ready.
     pub fn feed(
         &mut self,
         slot: usize,
         packet: &Packet,
-        plan: &CutPlan,
+        piece: &Placement,
         muxer: &mut Muxer,
     ) -> Result<(), ExportError> {
         self.decode(slot, Some(packet))?;
-        self.encode_mix(plan, muxer)
+        self.encode_mix(piece, muxer)
     }
 
-    /// Drains every track, the mix and the encoder.
-    pub fn finish(&mut self, plan: &CutPlan, muxer: &mut Muxer) -> Result<(), ExportError> {
+    /// Drains every track and the mix.
+    pub fn end_piece(&mut self, piece: &Placement, muxer: &mut Muxer) -> Result<(), ExportError> {
         for slot in 0..self.decoders.len() {
             self.decode(slot, None)?;
         }
         self.mixer.finish();
-        self.encode_mix(plan, muxer)?;
+        self.encode_mix(piece, muxer)
+    }
+
+    /// Drains the encoder.
+    pub fn finish(&mut self, muxer: &mut Muxer) -> Result<(), ExportError> {
         self.converter.finish()?;
         self.encode_converted(muxer)?;
         self.encoder.send(None)?;
-        self.drain_encoder(muxer)
+        drain(&mut self.encoder, self.index, self.output_timebase, muxer)
     }
 
     fn decode(&mut self, slot: usize, packet: Option<&Packet>) -> Result<(), ExportError> {
@@ -147,7 +182,7 @@ impl MergedAudio {
             let accepted = decoder.send(packet)?;
             while let Some(frame) = decoder.receive()? {
                 if let Some(pts) = frame.pts {
-                    self.mixer.push(slot, pts, frame.samples(), Speed::NORMAL);
+                    self.mixer.push(slot, pts, frame.samples(), self.speed);
                 }
             }
             if accepted {
@@ -156,17 +191,12 @@ impl MergedAudio {
         }
     }
 
-    /// Places mixed samples on the output timeline, back to back from where the cut starts.
-    fn encode_mix(&mut self, plan: &CutPlan, muxer: &mut Muxer) -> Result<(), ExportError> {
-        let (start, _) = plan.range_in(Timebase::MICROS);
-        let samples = Timebase::new(1, self.sample_rate).unwrap_or(Timebase::MICROS);
+    /// Places mixed samples on the output timeline.
+    fn encode_mix(&mut self, piece: &Placement, muxer: &mut Muxer) -> Result<(), ExportError> {
         let channels = usize::from(self.mixer_channels()).max(1);
         while let Some(mixed) = self.mixer.pop(MIX_LAG_LIMIT) {
-            let placed = (mixed.pts - start)
-                .max(Ticks::ZERO)
-                .rescale(Timebase::MICROS, samples)
-                .0;
-            let at = self.next_sample.unwrap_or(placed);
+            let placed = piece.sample_at(mixed.pts, self.sample_rate);
+            let at = next_audio_position(placed, self.next_sample, self.sample_rate);
             self.converter.push(&mixed.samples, at)?;
             self.next_sample = Some(at + (mixed.samples.len() / channels) as i64);
             self.encode_converted(muxer)?;
@@ -181,27 +211,9 @@ impl MergedAudio {
     fn encode_converted(&mut self, muxer: &mut Muxer) -> Result<(), ExportError> {
         while let Some(frame) = self.converter.pull()? {
             while !self.encoder.send(Some(&frame))? {
-                self.drain_encoder(muxer)?;
+                drain(&mut self.encoder, self.index, self.output_timebase, muxer)?;
             }
-            self.drain_encoder(muxer)?;
-        }
-        Ok(())
-    }
-
-    fn drain_encoder(&mut self, muxer: &mut Muxer) -> Result<(), ExportError> {
-        let encoder_timebase = self.encoder.timebase().unwrap_or(Timebase::MICROS);
-        let mut packet = Packet::new()?;
-        while self.encoder.receive(&mut packet)? {
-            let shift = |ticks: Ticks| ticks.rescale(encoder_timebase, self.output_timebase);
-            let (pts, dts) = (packet.pts().map(shift), packet.dts().map(shift));
-            packet.set_timestamps(pts, dts);
-            packet.set_duration(
-                packet
-                    .duration()
-                    .rescale(encoder_timebase, self.output_timebase),
-            );
-            packet.set_stream_index(self.index);
-            muxer.write(&mut packet)?;
+            drain(&mut self.encoder, self.index, self.output_timebase, muxer)?;
         }
         Ok(())
     }

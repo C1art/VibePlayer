@@ -1,12 +1,12 @@
 //! The editor's audio controls: which track is heard and edited, removal, volume and EQ.
 
-use eframe::egui::{self, Align, Layout, RichText, vec2};
+use eframe::egui::{self, vec2};
 use media::{Decibels, TrackEdit, TrackKeep};
 use playback::AudioSelection;
 
 use super::{Editor, EditorAction};
 use crate::theme;
-use crate::widgets::{self, balance_slider, pill_button, section_title};
+use crate::widgets::{self, balance_slider, menu_pill};
 
 pub const SLIDER_ROW_HEIGHT: f32 = 44.0;
 
@@ -55,16 +55,6 @@ pub fn show(
     actions: &mut Vec<EditorAction>,
 ) {
     let several = editor.audio_streams().len() > 1;
-    ui.horizontal(|ui| {
-        section_title(ui, "Audio");
-        if several {
-            track_picker(ui, editor, actions);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (note, color) = note(editor);
-            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(color)).truncate());
-        });
-    });
     let shown = editor.shown_edit();
     let mut removed = shown.is_removed();
     let label = match editor.audio_view() {
@@ -80,6 +70,9 @@ pub fn show(
             return;
         }
         ui.spacing_mut().item_spacing.x = 24.0;
+        if several {
+            track_picker(ui, editor, actions);
+        }
         if removable
             && widgets::toggle(ui, &mut removed, label)
                 .on_hover_text("Leave it out of the export; the preview plays without it")
@@ -124,18 +117,7 @@ fn track_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Editor
             .find(|(s, _, _)| *s == stream)
             .map_or_else(|| "Track".to_owned(), |(_, short, _)| short.to_owned()),
     };
-    // Room on the right for a drawn arrow; the UI font has no arrow glyph.
-    let response = pill_button(
-        ui,
-        &format!("{current}     "),
-        "Which track to hear and edit",
-    );
-    let tip = response.rect.right_center() + vec2(-12.0, 2.5);
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![tip, tip + vec2(-4.0, -5.0), tip + vec2(4.0, -5.0)],
-        theme::TEXT_DIM,
-        egui::Stroke::NONE,
-    ));
+    let response = menu_pill(ui, &current, "Which track to hear and edit");
     let mut picked = None;
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(220.0);
@@ -160,7 +142,7 @@ fn track_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Editor
 }
 
 /// What the export does with the audio in view.
-fn note(editor: &Editor) -> (&'static str, egui::Color32) {
+pub(super) fn note(editor: &Editor) -> (&'static str, egui::Color32) {
     let edit = editor.shown_edit();
     if editor.merges_tracks() && editor.audio_view() == AudioSelection::All {
         ("Mixed into one track", theme::smart())
@@ -168,8 +150,14 @@ fn note(editor: &Editor) -> (&'static str, egui::Color32) {
         ("Tracks set separately", theme::TEXT_DIM)
     } else if edit.is_removed() {
         ("Removed from the clip", theme::keyframe())
+    } else if editor.speed() != media::Speed::NORMAL {
+        ("Re-encoded for the speed change", theme::smart())
     } else if edit.reencodes() {
         ("Re-encoded for volume and EQ", theme::smart())
+    } else if editor.piece_layout() == ::export::PieceLayout::Joined
+        && editor.kept_ranges().len() > 1
+    {
+        ("Re-encoded to join the pieces", theme::smart())
     } else if editor.rewrites_losslessly() {
         // A FLAC file's length lives in a header that copying can't fix.
         ("Rewritten losslessly", theme::TEXT_DIM)

@@ -3,7 +3,7 @@ use std::path::Path;
 use cut::{StreamIndex, Timebase};
 
 use crate::ffi::{CodecContext, OutputContext, Packet, Received, StreamParams};
-use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError};
+use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, VideoTranscoder};
 
 /// Writes a new file from copied and re-encoded streams.
 pub struct Muxer {
@@ -41,6 +41,18 @@ impl Muxer {
     ) -> Result<StreamIndex, MediaError> {
         self.output
             .add_encoded_stream(&mut encoder.codec, demuxer.input(), source)
+    }
+
+    /// Adds the output stream a whole-video re-encode feeds, keeping `source`'s language and
+    /// disposition. The picture is already upright, so no display matrix comes along.
+    pub fn add_transcoded_stream(
+        &mut self,
+        transcoder: &mut VideoTranscoder,
+        demuxer: &Demuxer,
+        source: StreamIndex,
+    ) -> Result<StreamIndex, MediaError> {
+        self.output
+            .add_encoded_stream(transcoder.codec_mut(), demuxer.input(), source)
     }
 
     pub fn copy_metadata(&mut self, demuxer: &Demuxer) {

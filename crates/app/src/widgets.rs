@@ -136,6 +136,19 @@ pub fn pill_button(ui: &mut egui::Ui, text: &str, tooltip: &str) -> Response {
     response.on_hover_text(tooltip)
 }
 
+/// A pill with a small arrow that opens a menu: attach one with `egui::Popup::menu`.
+pub fn menu_pill(ui: &mut egui::Ui, text: &str, tooltip: &str) -> Response {
+    // Room on the right for a drawn arrow; the UI font has no arrow glyph.
+    let response = pill_button(ui, &format!("{text}     "), tooltip);
+    let tip = response.rect.right_center() + vec2(-12.0, 2.5);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![tip, tip + vec2(-4.0, -5.0), tip + vec2(4.0, -5.0)],
+        theme::TEXT_DIM,
+        Stroke::NONE,
+    ));
+    response
+}
+
 /// A switch with its label. Returns a response that reports `changed()`.
 pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
     toggle_enabled(ui, on, label, true)
@@ -281,6 +294,82 @@ pub fn chip(ui: &mut egui::Ui, text: &str) -> Response {
             )
         })
         .inner
+}
+
+/// One option of a [`segmented`] control.
+pub struct Segment<'a> {
+    pub label: &'a str,
+    pub tooltip: &'a str,
+    /// A dot after the label, e.g. for a tab with changes.
+    pub marked: bool,
+}
+
+/// A row of options joined in one rounded bar, one of them picked. Returns the option
+/// clicked, if another one was.
+pub fn segmented(ui: &mut egui::Ui, segments: &[Segment<'_>], picked: usize) -> Option<usize> {
+    let font = FontId::proportional(13.5);
+    let height = 28.0;
+    let galleys: Vec<_> = segments
+        .iter()
+        .map(|segment| {
+            ui.painter()
+                .layout_no_wrap(segment.label.to_owned(), font.clone(), theme::TEXT)
+        })
+        .collect();
+    let widths: Vec<f32> = galleys
+        .iter()
+        .zip(segments)
+        .map(|(galley, segment)| galley.size().x + if segment.marked { 30.0 } else { 22.0 })
+        .collect();
+    let (bar, _) = ui.allocate_exact_size(vec2(widths.iter().sum(), height), Sense::hover());
+    ui.painter()
+        .rect_filled(bar, height / 2.0, theme::PANEL_RAISED);
+    let mut clicked = None;
+    let mut left = bar.left();
+    for (index, ((galley, segment), width)) in
+        galleys.into_iter().zip(segments).zip(widths).enumerate()
+    {
+        let rect = Rect::from_min_size(pos2(left, bar.top()), vec2(width, height));
+        left += width;
+        let response = ui
+            .interact(
+                rect,
+                ui.scope_id().with(("segment", segment.label)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = if segment.tooltip.is_empty() {
+            response
+        } else {
+            response.on_hover_text(segment.tooltip)
+        };
+        let selected = index == picked;
+        if selected {
+            ui.painter()
+                .rect_filled(rect.shrink(2.0), height / 2.0 - 2.0, theme::accent());
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(rect.shrink(2.0), height / 2.0 - 2.0, theme::HOVER);
+        }
+        let color = match (selected, response.hovered()) {
+            (true, _) => theme::on_accent(),
+            (false, true) => theme::TEXT,
+            (false, false) => theme::TEXT_DIM,
+        };
+        let text_left = rect.left() + 11.0;
+        let text_pos = pos2(text_left, rect.center().y - galley.size().y / 2.0);
+        let text_right = text_left + galley.size().x;
+        ui.painter().galley(text_pos, galley, color);
+        if segment.marked {
+            let dot = if selected { color } else { theme::accent() };
+            ui.painter()
+                .circle_filled(pos2(text_right + 6.0, rect.center().y), 3.0, dot);
+        }
+        if response.clicked() && !selected {
+            clicked = Some(index);
+        }
+    }
+    clicked
 }
 
 /// A small colored label, e.g. "Lossless".

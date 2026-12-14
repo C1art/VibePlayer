@@ -94,6 +94,8 @@ pub struct EditorPreferences {
     pub smart_cut: bool,
     /// Where exports go; `None` for the folder of the video being cut.
     pub export_folder: Option<PathBuf>,
+    /// For exports that re-encode the whole video.
+    pub video_quality: cut::VideoQuality,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

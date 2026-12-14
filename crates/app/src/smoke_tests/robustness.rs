@@ -159,7 +159,9 @@ fn export_whatever_we_can(path: &Path, out_dir: &Path) {
     let request = export::ExportRequest {
         source: path.to_path_buf(),
         output: output.clone(),
-        plan,
+        pieces: vec![plan],
+        layout: export::PieceLayout::Joined,
+        video: export::VideoEdits::default(),
         audio: media::AudioEdits::default(),
     };
     let _ = export::run(&request, &AtomicBool::new(false), &|_| {});

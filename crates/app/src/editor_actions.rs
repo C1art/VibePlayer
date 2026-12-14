@@ -35,8 +35,11 @@ impl VibePlayerApp {
         // The editor starts on what is being heard: every track, or the one picked.
         let heard = opened.audio.unwrap_or(playback::AudioSelection::All);
         match Editor::new(&opened.info, heard, saved, &self.settings.editor, ctx) {
-            Some(editor) => {
+            Some(mut editor) => {
                 editor.preview_audio(&mut session.player);
+                // The preview plays at the export's speed.
+                editor.player_speed = session.player.speed();
+                session.player.set_speed(editor.speed());
                 self.editor = Some(editor);
                 self.info_open = false;
             }
@@ -49,10 +52,7 @@ impl VibePlayerApp {
         let Some(editor) = self.editor.take() else {
             return;
         };
-        let edited = editor.start > Ticks::ZERO
-            || editor.end < editor.duration()
-            || !editor.audio_changes().is_none();
-        if edited {
+        if editor.is_edited() {
             self.history.save_cut_session(editor.session(unix_now()));
             self.save_history();
         } else if self.history.forget_cut_session(editor.source()) {
@@ -61,17 +61,57 @@ impl VibePlayerApp {
         }
         if let Some(session) = &mut self.session {
             session.player.set_audio_edits(media::AudioEdits::default());
+            session.player.set_speed(editor.player_speed);
+        }
+    }
+
+    /// The time of the frame on screen, where a cut at the playhead goes.
+    fn playhead(&self) -> Option<Ticks> {
+        let player = &self.session.as_ref()?.player;
+        Some(
+            player
+                .current_frame()
+                .map_or(player.position(), |frame| frame.pts),
+        )
+    }
+
+    pub(crate) fn split_here(&mut self) {
+        let Some(position) = self.playhead() else {
+            return;
+        };
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if editor.split_at(position) {
+            self.osd.show("Split");
+        } else {
+            self.osd.show("Move inside the clip to split it");
+        }
+    }
+
+    pub(crate) fn toggle_piece_here(&mut self) {
+        let Some(position) = self.playhead() else {
+            return;
+        };
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if editor.pieces().len() < 2 {
+            self.osd.show("Split the clip first");
+        } else if editor.toggle_piece(position) {
+            self.osd.show("Piece kept");
+        } else {
+            self.osd.show("Piece dropped");
         }
     }
 
     pub(crate) fn set_trim_point(&mut self, start: bool) {
-        let (Some(editor), Some(session)) = (&mut self.editor, &self.session) else {
+        let Some(position) = self.playhead() else {
             return;
         };
-        let position = session
-            .player
-            .current_frame()
-            .map_or(session.player.position(), |frame| frame.pts);
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
         if start {
             editor.set_start(position);
             self.osd.show("Start set");
@@ -143,10 +183,14 @@ impl VibePlayerApp {
                     EditorAction::StepBack => player.step_backward(now),
                     EditorAction::StepForward => player.step_forward(now),
                     EditorAction::PreviewSelection => {
-                        player.seek(editor.start, SeekMode::Exact);
-                        player.play(now);
-                        editor.previewing = true;
+                        let first = editor.kept_ranges().first().map(|&(start, _)| start);
+                        if let Some(start) = first {
+                            player.seek(start, SeekMode::Exact);
+                            player.play(now);
+                            editor.previewing = true;
+                        }
                     }
+                    EditorAction::SpeedChanged => player.set_speed(editor.speed()),
                     EditorAction::AudioChanged => {
                         editor.preview_audio(player);
                     }
@@ -171,9 +215,22 @@ impl VibePlayerApp {
             editor.previewing = player.is_seeking();
             return;
         }
-        if player.position() >= editor.end {
-            player.pause();
-            editor.previewing = false;
+        // Dropped pieces are skipped, as the export leaves them out.
+        let position = player.position();
+        match editor
+            .kept_ranges()
+            .iter()
+            .find(|&&(_, end)| position < end)
+        {
+            // A little slack: the frame shown after the seek can start just before it.
+            Some(&(start, _)) if position + Ticks(40_000) < start => {
+                player.seek(start, SeekMode::Exact);
+            }
+            Some(_) => {}
+            None => {
+                player.pause();
+                editor.previewing = false;
+            }
         }
     }
 }

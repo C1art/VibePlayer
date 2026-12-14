@@ -66,6 +66,8 @@ const SECTIONS: &[(&str, &[Row])] = &[
             row("Open or close the editor", &[Text("E")]),
             row("Set the start at the playhead", &[Text("I")]),
             row("Set the end at the playhead", &[Text("O")]),
+            row("Split at the playhead", &[Text("X")]),
+            row("Keep or drop the piece at the playhead", &[Text("D")]),
         ],
     ),
     (
