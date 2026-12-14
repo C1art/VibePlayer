@@ -5,6 +5,7 @@ use eframe::egui::{self, Align, Layout, Rect, RichText, pos2, vec2};
 use playback::SeekMode;
 
 use super::Editor;
+use super::status::status;
 use super::timeline::Timeline;
 use crate::icons::Icon;
 use crate::theme;
@@ -48,18 +49,12 @@ pub enum EditorAction {
     ShowInFolder(PathBuf),
 }
 
-fn clock(ticks: Ticks) -> String {
+pub(super) fn clock(ticks: Ticks) -> String {
     ClockTime::new(ticks, Timebase::MICROS, ClockPrecision::Millis).to_string()
 }
 
-fn seconds(ticks: Ticks) -> f64 {
+pub(super) fn seconds(ticks: Ticks) -> f64 {
     ticks.display_seconds(Timebase::MICROS)
-}
-
-/// What the plan means for the user, in one line and a color.
-struct Status {
-    text: String,
-    color: egui::Color32,
 }
 
 pub fn show(
@@ -118,9 +113,12 @@ pub fn show(
         card(ui, CLIP_WIDTH, card_height, |ui| {
             clip_card(ui, editor, length, &mut actions);
         });
-        card(ui, CUT_WIDTH, card_height, |ui| {
-            cut_card(ui, editor, &mut actions);
-        });
+        // Snapping and smart cut are about keyframes, which audio doesn't have.
+        if !editor.is_audio_only() {
+            card(ui, CUT_WIDTH, card_height, |ui| {
+                cut_card(ui, editor, &mut actions);
+            });
+        }
         let rest = ui.available_width();
         card(ui, rest, card_height, |ui| {
             super::audio_card::show(ui, editor, 1 + extra_rows, &mut actions);
@@ -198,11 +196,13 @@ fn transport(
         if icon_button(ui, play, 34.0, "Play / pause (Space)").clicked() {
             actions.push(EditorAction::TogglePlay);
         }
-        if icon_button(ui, Icon::StepBack, 30.0, "Previous frame (,)").clicked() {
-            actions.push(EditorAction::StepBack);
-        }
-        if icon_button(ui, Icon::StepForward, 30.0, "Next frame (.)").clicked() {
-            actions.push(EditorAction::StepForward);
+        if !editor.is_audio_only() {
+            if icon_button(ui, Icon::StepBack, 30.0, "Previous frame (,)").clicked() {
+                actions.push(EditorAction::StepBack);
+            }
+            if icon_button(ui, Icon::StepForward, 30.0, "Next frame (.)").clicked() {
+                actions.push(EditorAction::StepForward);
+            }
         }
         ui.add_space(6.0);
         chip(ui, &clock(position));
@@ -285,6 +285,9 @@ fn clip_card(
             chip(ui, &clock(editor.start));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
+                if editor.is_audio_only() {
+                    return;
+                }
                 if icon_button(
                     ui,
                     Icon::SkipBack,
@@ -343,68 +346,6 @@ fn cut_card(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorActi
     if response.changed() {
         editor.result = None;
         actions.push(EditorAction::PreferencesChanged);
-    }
-}
-
-fn status(
-    editor: &Editor,
-    plan: Option<&Result<cut::CutPlan, cut::CutError>>,
-    reencoded_until: Option<Ticks>,
-) -> Status {
-    match plan {
-        None => Status {
-            text: "Finding the keyframes around the start…".into(),
-            color: theme::TEXT_DIM,
-        },
-        Some(Err(error)) => Status {
-            text: format!("Can't cut here: {error}."),
-            color: theme::DANGER,
-        },
-        Some(Ok(plan)) => match (plan.reencode, reencoded_until) {
-            (Some(head), Some(until)) => {
-                let span = seconds(until - editor.start);
-                let text = if until >= editor.end {
-                    format!(
-                        "Frame-accurate. The whole clip is re-encoded ({} frames, {span:.2} s) because it ends before the next keyframe.",
-                        head.frames
-                    )
-                } else {
-                    format!(
-                        "Frame-accurate. Re-encodes {} frames ({span:.2} s) up to the keyframe at {}; the rest is copied.",
-                        head.frames,
-                        clock(until)
-                    )
-                };
-                Status {
-                    text,
-                    color: theme::smart(),
-                }
-            }
-            _ if plan.start_shift() < Ticks::ZERO => Status {
-                text: format!(
-                    "Starts at the first keyframe at {}, {:.3} s after your start: nothing \
-                     before it can be decoded.",
-                    clock(editor.plan_start_position(plan)),
-                    seconds(Ticks(-plan.start_shift().0).rescale(plan.timebase, Timebase::MICROS))
-                ),
-                color: theme::keyframe(),
-            },
-            _ if plan.start_shift() > Ticks::ZERO => {
-                let shift = plan.start_shift().rescale(plan.timebase, Timebase::MICROS);
-                Status {
-                    text: format!(
-                        "Starts at the keyframe at {}, {:.3} s before your start, so nothing is re-encoded.",
-                        clock(editor.plan_start_position(plan)),
-                        seconds(shift)
-                    ),
-                    color: theme::keyframe(),
-                }
-            }
-            _ => Status {
-                text: "Starts exactly on a keyframe. Video is copied untouched.".into(),
-                color: theme::SUCCESS,
-            },
-        },
     }
 }
 

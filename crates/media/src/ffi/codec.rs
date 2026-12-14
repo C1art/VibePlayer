@@ -235,18 +235,23 @@ impl CodecContext {
             return Err(MediaError::NoEncoder(wanted));
         }
         use sys::AVSampleFormat as F;
-        let formats = [
-            F::AV_SAMPLE_FMT_FLTP,
-            F::AV_SAMPLE_FMT_FLT,
-            F::AV_SAMPLE_FMT_S16P,
-            F::AV_SAMPLE_FMT_S16,
-            F::AV_SAMPLE_FMT_S32P,
-            F::AV_SAMPLE_FMT_S32,
-        ];
+        // The source's own format first: a 24-bit FLAC or WAV must not come out as 16-bit.
+        let own = super::sample_format(source.raw().format);
+        let formats: Vec<F> = own
+            .into_iter()
+            .chain([
+                F::AV_SAMPLE_FMT_FLTP,
+                F::AV_SAMPLE_FMT_FLT,
+                F::AV_SAMPLE_FMT_S16P,
+                F::AV_SAMPLE_FMT_S16,
+                F::AV_SAMPLE_FMT_S32P,
+                F::AV_SAMPLE_FMT_S32,
+            ])
+            .collect();
         let rates = [source.raw().sample_rate, 48_000];
         let mut last_error = MediaError::NoEncoder(codec_name(source.raw().codec_id));
         for rate in rates.into_iter().filter(|&r| r > 0) {
-            for format in formats {
+            for &format in &formats {
                 match Self::try_open_audio_encoder(
                     encoder,
                     source,
@@ -279,10 +284,18 @@ impl CodecContext {
                 sys::av_channel_layout_copy(&mut (*raw).ch_layout, &source.raw().ch_layout),
                 "av_channel_layout_copy",
             )?;
-            if (*raw).ch_layout.nb_channels <= 0 {
+            // A layout with no named order ("2 channels", common in WAV files) can't be asked
+            // for by name when converting to it: use the standard one for that many channels.
+            let channels = (*raw).ch_layout.nb_channels;
+            if channels <= 0 {
                 sys::av_channel_layout_default(&mut (*raw).ch_layout, 2);
+            } else if (*raw).ch_layout.order == sys::AVChannelOrder::AV_CHANNEL_ORDER_UNSPEC {
+                sys::av_channel_layout_uninit(&mut (*raw).ch_layout);
+                sys::av_channel_layout_default(&mut (*raw).ch_layout, channels);
             }
             (*raw).sample_fmt = format;
+            // Lossless encoders (FLAC) keep the source's bit depth inside a wider format.
+            (*raw).bits_per_raw_sample = source.raw().bits_per_raw_sample;
             (*raw).sample_rate = sample_rate;
             (*raw).time_base = sys::AVRational {
                 num: 1,

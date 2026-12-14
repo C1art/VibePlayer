@@ -227,7 +227,7 @@ impl VibePlayerApp {
         {
             video_view::upload(render_state, video);
         }
-        if session.poll_thumbnails() {
+        if session.poll_thumbnails() | session.poll_cover(ctx) {
             ctx.request_repaint();
         }
         match session.player.state() {
@@ -560,7 +560,7 @@ impl VibePlayerApp {
         if let Some(rect) = video_rect {
             video_view::paint(ui, rect);
         } else if opened.video.is_none() {
-            paint_audio_only(ui, area, &session.file_name());
+            paint_audio_only(ui, area, &opened.info, session.cover());
         }
         let subtitle = session.player.active_subtitle().cloned();
         let inset = if visible {
@@ -687,29 +687,69 @@ fn paint_loading(ui: &egui::Ui, area: Rect, name: &str) {
     );
 }
 
-fn paint_audio_only(ui: &egui::Ui, area: Rect, name: &str) {
+/// An audio file: its cover art (or a music note) with the title and artist from its tags.
+fn paint_audio_only(
+    ui: &egui::Ui,
+    area: Rect,
+    info: &media::MediaInfo,
+    cover: Option<&egui::TextureHandle>,
+) {
+    let tag = |key: &str| {
+        info.metadata
+            .iter()
+            .find(|(name, value)| name.eq_ignore_ascii_case(key) && !value.trim().is_empty())
+            .map(|(_, value)| value.trim().to_owned())
+    };
+    let title = tag("title").unwrap_or_else(|| info.file_name());
+    let byline = [tag("artist"), tag("album")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    // Leaves room for the title and controls: the art sits a little above the middle.
+    let side = (area.height() * 0.45)
+        .min(area.width() * 0.6)
+        .clamp(64.0, 360.0);
+    let art = Rect::from_center_size(
+        area.center() - egui::vec2(0.0, side * 0.2 + 20.0),
+        egui::vec2(side, side),
+    );
     let painter = ui.painter();
-    painter.circle_filled(
-        area.center() - egui::vec2(0.0, 30.0),
-        54.0,
-        theme::PANEL_RAISED,
-    );
-    crate::icons::paint(
-        painter,
-        Rect::from_center_size(
-            area.center() - egui::vec2(0.0, 30.0),
-            egui::vec2(52.0, 52.0),
-        ),
-        crate::icons::Icon::Volume,
-        theme::accent_soft(),
-    );
-    painter.text(
-        area.center() + egui::vec2(0.0, 52.0),
-        egui::Align2::CENTER_CENTER,
-        name,
-        egui::FontId::proportional(17.0),
-        theme::TEXT,
-    );
+    match cover {
+        Some(cover) => {
+            let [width, height] = cover.size();
+            let fitted = video_view::fit(art, width as f32 / height.max(1) as f32);
+            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.add(
+                egui::epaint::RectShape::filled(fitted, 10.0, Color32::WHITE)
+                    .with_texture(cover.id(), uv),
+            );
+        }
+        None => {
+            painter.rect_filled(art, 14.0, theme::PANEL_RAISED);
+            crate::icons::paint(
+                painter,
+                Rect::from_center_size(art.center(), egui::vec2(side * 0.38, side * 0.38)),
+                crate::icons::Icon::Music,
+                theme::accent_soft(),
+            );
+        }
+    }
+    let width = area.width() - 48.0;
+    let below = art.bottom() + 22.0;
+    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), theme::TEXT, width);
+    let title_at = egui::pos2(area.center().x - title_galley.size().x / 2.0, below);
+    let title_bottom = title_at.y + title_galley.size().y;
+    painter.galley(title_at, title_galley, theme::TEXT);
+    if !byline.is_empty() {
+        painter.text(
+            egui::pos2(area.center().x, title_bottom + 6.0),
+            egui::Align2::CENTER_TOP,
+            byline,
+            egui::FontId::proportional(14.5),
+            theme::TEXT_DIM,
+        );
+    }
 }
 
 fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {

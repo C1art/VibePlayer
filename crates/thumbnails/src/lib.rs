@@ -1,6 +1,8 @@
-//! Background seek-bar previews with a bounded cache, and stills for the recent list.
+//! Background seek-bar previews with a bounded cache, stills for the recent list, and cover
+//! art for audio files.
 
 mod cache;
+mod cover;
 mod posters;
 
 use std::path::PathBuf;
@@ -12,6 +14,7 @@ use cut::Ticks;
 use media::{RgbaImage, ThumbnailExtractor};
 
 pub use cache::BoundedCache;
+pub use cover::CoverArt;
 pub use posters::Posters;
 
 const THUMBNAIL_WIDTH: u32 = 192;

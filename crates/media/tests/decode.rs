@@ -208,6 +208,27 @@ fn sideways_videos_report_their_turn_and_get_upright_thumbnails() {
 
 #[test]
 #[ignore]
+fn album_art_is_read_from_an_mp3_and_absent_from_a_video() {
+    let cover = media::cover_art(&fixture("song.mp3"), 200)
+        .unwrap()
+        .unwrap();
+    assert_eq!((cover.width, cover.height), (200, 200));
+    // The art is solid purple (128, 0, 128).
+    let middle = ((100 * 200 + 100) * 4) as usize;
+    let pixel = &cover.pixels[middle..middle + 3];
+    assert!(
+        pixel[0] > 100 && pixel[1] < 30 && pixel[2] > 100,
+        "{pixel:?}"
+    );
+    assert!(
+        media::cover_art(&fixture("h264_bframes.mp4"), 200)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+#[ignore]
 fn truncated_files_fail_or_decode_partially_without_panicking() {
     if let Ok(mut demuxer) = Demuxer::open(&fixture("truncated.mp4")) {
         let mut packet = Packet::new().unwrap();

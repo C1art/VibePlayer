@@ -25,6 +25,8 @@ pub enum Icon {
     Folder,
     Subtitles,
     Settings,
+    /// A music note, for audio files.
+    Music,
 }
 
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -167,6 +169,24 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             );
             painter.line_segment([p(-0.5, 0.2), p(0.1, 0.2)], stroke);
             painter.line_segment([p(0.25, 0.2), p(0.5, 0.2)], stroke);
+        }
+        Icon::Music => {
+            // An eighth note: an oval head, its stem, and a flag.
+            painter.add(eframe::egui::Shape::ellipse_filled(
+                p(-0.2, 0.52),
+                vec2(0.34 * s, 0.26 * s),
+                color,
+            ));
+            painter.line_segment([p(0.12, 0.5), p(0.12, -0.78)], stroke);
+            painter.add(eframe::egui::Shape::line(
+                vec![
+                    p(0.12, -0.78),
+                    p(0.32, -0.6),
+                    p(0.55, -0.45),
+                    p(0.58, -0.18),
+                ],
+                stroke,
+            ));
         }
         Icon::Settings => {
             for tooth in 0..8 {

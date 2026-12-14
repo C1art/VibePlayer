@@ -29,8 +29,8 @@ use windows::core::{BOOL, HSTRING, PCWSTR, Ref, w};
 use super::NowPlaying;
 use crate::actions::Action;
 
-const VIDEO_PATTERNS: &str = "*.mp4;*.m4v;*.mkv;*.webm;*.mov;*.avi;*.wmv;*.ts;*.m2ts;*.mts;\
-*.flv;*.mpg;*.mpeg;*.3gp;*.ogv;*.vob;*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus";
+const MEDIA_PATTERNS: &str = "*.mp4;*.m4v;*.mkv;*.webm;*.mov;*.avi;*.wmv;*.ts;*.m2ts;*.mts;\
+*.flv;*.mpg;*.mpeg;*.3gp;*.ogv;*.vob;*.mp3;*.m4a;*.aac;*.flac;*.wav;*.ogg;*.opus;*.wma";
 
 /// The app's own top-level window, found among this thread's windows (winit creates it on
 /// the main thread, which is the one calling this).
@@ -86,10 +86,10 @@ pub fn open_file_dialog() -> Option<Receiver<Option<PathBuf>>> {
         unsafe {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            let patterns = HSTRING::from(VIDEO_PATTERNS);
+            let patterns = HSTRING::from(MEDIA_PATTERNS);
             let filters = [
                 COMDLG_FILTERSPEC {
-                    pszName: w!("Videos"),
+                    pszName: w!("Video and audio"),
                     pszSpec: PCWSTR(patterns.as_ptr()),
                 },
                 COMDLG_FILTERSPEC {
@@ -98,7 +98,7 @@ pub fn open_file_dialog() -> Option<Receiver<Option<PathBuf>>> {
                 },
             ];
             dialog.SetFileTypes(&filters).ok()?;
-            dialog.SetTitle(w!("Open video")).ok()?;
+            dialog.SetTitle(w!("Open video or audio")).ok()?;
             show(&dialog.cast_dialog()?, owner)
         }
     })

@@ -67,6 +67,13 @@ impl Editor {
         self.waveform_view_stale = true;
     }
 
+    /// The tracks in view are rewritten on export even unchanged, losslessly (FLAC).
+    pub fn rewrites_losslessly(&self) -> bool {
+        self.viewed_tracks()
+            .iter()
+            .any(|stream| self.lossless_rewrites.contains(stream))
+    }
+
     pub fn merges_tracks(&self) -> bool {
         self.audio.output == media::TrackOutput::Merged
     }

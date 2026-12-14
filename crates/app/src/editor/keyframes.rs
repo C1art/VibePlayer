@@ -68,6 +68,16 @@ pub struct KeyframeIndex {
 }
 
 impl KeyframeIndex {
+    /// An index that is complete and empty, for audio, where every frame starts a cut.
+    pub fn none() -> KeyframeIndex {
+        let (_, batches) = channel::unbounded();
+        KeyframeIndex {
+            batches,
+            keyframes: Vec::new(),
+            complete: true,
+        }
+    }
+
     pub fn new(path: PathBuf, stream: StreamIndex, repaint: egui::Context) -> KeyframeIndex {
         let (sender, batches) = channel::unbounded();
         let _ = thread::Builder::new()

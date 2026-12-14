@@ -5,7 +5,7 @@ use std::time::Instant;
 use cut::Ticks;
 use eframe::egui::{self, TextureHandle};
 use playback::{LoadState, Player, PlayerOptions};
-use thumbnails::{BoundedCache, Bucket, Thumbnails};
+use thumbnails::{BoundedCache, Bucket, CoverArt, Thumbnails};
 
 use crate::chapters::ChapterMark;
 use crate::diagnostics::PlaybackLog;
@@ -22,6 +22,14 @@ pub struct Session {
     pub log: PlaybackLog,
     /// Filled in once the file has opened.
     pub chapters: Rc<[ChapterMark]>,
+    cover: Cover,
+}
+
+/// An audio file's album art, read once the file has opened.
+enum Cover {
+    NotAsked,
+    Loading(CoverArt),
+    Ready(Option<TextureHandle>),
 }
 
 impl Session {
@@ -33,6 +41,41 @@ impl Session {
             title_shown: false,
             log: PlaybackLog::default(),
             chapters: Rc::from([]),
+            cover: Cover::NotAsked,
+        }
+    }
+
+    /// Reads an audio file's cover art once it has opened. Returns whether it just arrived.
+    pub fn poll_cover(&mut self, ctx: &egui::Context) -> bool {
+        match &self.cover {
+            Cover::NotAsked => {
+                if let LoadState::Ready(opened) = self.player.state()
+                    && opened.video.is_none()
+                {
+                    self.cover = Cover::Loading(CoverArt::load(self.player.path().to_path_buf()));
+                }
+                false
+            }
+            Cover::Loading(loading) => match loading.poll() {
+                Some(art) => {
+                    let texture = art
+                        .map(|art| seek_bar::texture(ctx, "cover art", &std::sync::Arc::new(art)));
+                    self.cover = Cover::Ready(texture);
+                    true
+                }
+                None => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    false
+                }
+            },
+            Cover::Ready(_) => false,
+        }
+    }
+
+    pub fn cover(&self) -> Option<&TextureHandle> {
+        match &self.cover {
+            Cover::Ready(texture) => texture.as_ref(),
+            Cover::NotAsked | Cover::Loading(_) => None,
         }
     }
 

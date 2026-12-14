@@ -100,7 +100,17 @@ impl Timeline<'_> {
                 input.seek = Some(time_at(pointer.x));
             }
         }
-        let x = x_of(self.position);
+        // While dragging, the playhead follows the pointer: the player's position jumps
+        // between keyframes as the drag seeks to them, and would flicker under the mouse.
+        let dragged_to = background
+            .interact_pointer_pos()
+            .filter(|_| background.dragged())
+            .map(|pointer| time_at(pointer.x));
+        let shown = dragged_to
+            .or(input.start)
+            .or(input.end)
+            .unwrap_or(self.position);
+        let x = x_of(shown);
         painter.line_segment(
             [pos2(x, track.top() - 4.0), pos2(x, track.bottom() + 4.0)],
             Stroke::new(2.0, theme::TEXT),
