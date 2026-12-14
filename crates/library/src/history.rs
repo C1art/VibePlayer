@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cut::{Ticks, Timebase};
+use cut::{Crop, Ticks, Timebase};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const HISTORY_VERSION: u32 = 1;
@@ -58,7 +58,28 @@ pub struct CutSession {
     /// The kept audio tracks are mixed into one on export.
     #[serde(default)]
     pub merge_audio: bool,
+    /// Splits inside the clip, in the stream's ticks.
+    #[serde(default)]
+    pub splits: Vec<Ticks>,
+    /// The splits whose following piece is dropped.
+    #[serde(default)]
+    pub dropped: Vec<Ticks>,
+    /// The piece before the first split is dropped.
+    #[serde(default)]
+    pub first_dropped: bool,
+    /// Kept pieces export as separate files instead of one.
+    #[serde(default)]
+    pub separate_files: bool,
+    #[serde(default)]
+    pub crop: Option<Crop>,
+    /// Percent of normal speed.
+    #[serde(default = "normal_speed")]
+    pub speed: u16,
     pub saved_at: u64,
+}
+
+fn normal_speed() -> u16 {
+    100
 }
 
 /// The edit to one audio track.
@@ -203,6 +224,7 @@ mod tests {
                 .all(|t| t.gain == -60 && t.equalizer == [10, 0, 0])
         );
         assert_eq!(edits[1].stream, 2);
+        assert_eq!(session.speed, 100);
     }
 
     #[test]
