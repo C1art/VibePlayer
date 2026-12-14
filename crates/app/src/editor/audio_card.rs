@@ -71,11 +71,19 @@ pub fn show(
         AudioSelection::Track(_) if several => "Remove this track",
         _ => "Remove audio",
     };
+    // An audio file without its audio would be empty.
+    let removable = !editor.is_audio_only();
+    // Nothing to switch on a single-track audio file: no empty row.
+    let switches = removable || several;
     ui.horizontal(|ui| {
+        if !switches {
+            return;
+        }
         ui.spacing_mut().item_spacing.x = 24.0;
-        if widgets::toggle(ui, &mut removed, label)
-            .on_hover_text("Leave it out of the export; the preview plays without it")
-            .changed()
+        if removable
+            && widgets::toggle(ui, &mut removed, label)
+                .on_hover_text("Leave it out of the export; the preview plays without it")
+                .changed()
         {
             let keep = if removed {
                 TrackKeep::Remove
@@ -162,6 +170,9 @@ fn note(editor: &Editor) -> (&'static str, egui::Color32) {
         ("Removed from the clip", theme::keyframe())
     } else if edit.reencodes() {
         ("Re-encoded for volume and EQ", theme::smart())
+    } else if editor.rewrites_losslessly() {
+        // A FLAC file's length lives in a header that copying can't fix.
+        ("Rewritten losslessly", theme::TEXT_DIM)
     } else {
         ("Copied untouched", theme::TEXT_DIM)
     }

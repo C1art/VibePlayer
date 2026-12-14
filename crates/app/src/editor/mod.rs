@@ -4,6 +4,7 @@ mod audio_card;
 mod audio_edits;
 mod keyframes;
 mod panel;
+mod status;
 mod timeline;
 mod waveform;
 
@@ -35,6 +36,8 @@ pub struct Editor {
     pub start: Ticks,
     pub end: Ticks,
     audio_streams: Vec<StreamIndex>,
+    /// Tracks the export always rewrites, losslessly (a raw FLAC file's).
+    lossless_rewrites: Vec<StreamIndex>,
     /// What to call each track in `audio_streams`: a short name and a full description.
     audio_labels: Vec<(String, String)>,
     audio: AudioEdits,
@@ -42,6 +45,8 @@ pub struct Editor {
     audio_view: AudioSelection,
     keyframes: KeyframeFinder,
     index: KeyframeIndex,
+    /// The file has no video: the cut is on its audio, frame by frame.
+    audio_only: bool,
     waveform: Option<Waveform>,
     /// Waits for the keyframe scan to be done with the disk.
     waveform_pending: bool,
@@ -75,6 +80,7 @@ impl Editor {
             .map(|(stream, _)| stream)
             .or_else(|| info.streams_of(StreamKind::Audio).next())?;
         let timebase = primary.timebase?;
+        let audio_only = info.video().is_none();
         let duration = info.duration?;
         let mut editor = Editor {
             source: info.path.clone(),
@@ -86,6 +92,11 @@ impl Editor {
             end: duration,
             audio_streams: info
                 .streams_of(StreamKind::Audio)
+                .map(|stream| stream.index)
+                .collect(),
+            lossless_rewrites: info
+                .streams_of(StreamKind::Audio)
+                .filter(|stream| export::rewritten_losslessly(info, stream))
                 .map(|stream| stream.index)
                 .collect(),
             audio_labels: info
@@ -103,7 +114,13 @@ impl Editor {
             audio: AudioEdits::default(),
             audio_view,
             keyframes: KeyframeFinder::new(info.path.clone(), primary.index, repaint.clone()),
-            index: KeyframeIndex::new(info.path.clone(), primary.index, repaint.clone()),
+            // Audio has no keyframes worth showing: every frame is one.
+            index: if audio_only {
+                KeyframeIndex::none()
+            } else {
+                KeyframeIndex::new(info.path.clone(), primary.index, repaint.clone())
+            },
+            audio_only,
             waveform: None,
             waveform_pending: true,
             waveform_view: Vec::new(),
@@ -136,6 +153,10 @@ impl Editor {
             }
         }
         Some(editor)
+    }
+
+    pub fn is_audio_only(&self) -> bool {
+        self.audio_only
     }
 
     pub fn duration(&self) -> Ticks {
