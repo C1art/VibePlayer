@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ExportChoices;
+
 pub(crate) const SETTINGS_VERSION: u32 = 1;
 
 /// User preferences. New fields need `#[serde(default)]` so older files keep loading.
@@ -24,6 +26,8 @@ pub struct Settings {
     pub seek_step_seconds: u32,
     pub updates: UpdatePreferences,
     pub editor: EditorPreferences,
+    /// Where snapshots go; `None` for the folder of the video.
+    pub snapshot_folder: Option<PathBuf>,
     /// Where the window was when the app last closed.
     pub window: Option<WindowPlacement>,
 }
@@ -53,6 +57,7 @@ impl Default for Settings {
             seek_step_seconds: 5,
             updates: UpdatePreferences::default(),
             editor: EditorPreferences::default(),
+            snapshot_folder: None,
             window: None,
         }
     }
@@ -98,6 +103,7 @@ pub struct EditorPreferences {
     pub video_quality: cut::VideoQuality,
     /// Splits the clip at the playhead.
     pub split_key: KeyBinding,
+    pub export: ExportChoices,
 }
 
 impl Default for EditorPreferences {
@@ -113,6 +119,7 @@ impl Default for EditorPreferences {
                 shift: false,
                 alt: false,
             },
+            export: ExportChoices::default(),
         }
     }
 }
