@@ -63,8 +63,8 @@ pub fn show(
     };
     // An audio file without its audio would be empty.
     let removable = !editor.is_audio_only();
-    // Nothing to switch on a single-track audio file: no empty row.
-    let switches = removable || several;
+    // Nothing to switch on a single-track audio file in one piece: no empty row.
+    let switches = removable || several || editor.piece_number().is_some();
     ui.horizontal(|ui| {
         if !switches {
             return;
@@ -75,7 +75,7 @@ pub fn show(
         }
         if removable
             && widgets::toggle(ui, &mut removed, label)
-                .on_hover_text("Leave it out of the export; the preview plays without it")
+                .on_hover_text("Leave it out of the whole export; the preview plays without it")
                 .changed()
         {
             let keep = if removed {
@@ -98,6 +98,12 @@ pub fn show(
                 editor.set_merge_tracks(merge);
             }
         }
+        super::tool_cards::apply_to_all(
+            ui,
+            editor,
+            super::Tool::Audio,
+            "Give every piece this piece's volume and EQ",
+        );
     });
     ui.add_enabled_ui(!removed, |ui| {
         if removed {
@@ -143,20 +149,17 @@ fn track_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Editor
 
 /// What the export does with the audio in view.
 pub(super) fn note(editor: &Editor) -> (&'static str, egui::Color32) {
-    let edit = editor.shown_edit();
     if editor.merges_tracks() && editor.audio_view() == AudioSelection::All {
         ("Mixed into one track", theme::smart())
     } else if editor.viewed_edits_differ() {
         ("Tracks set separately", theme::TEXT_DIM)
-    } else if edit.is_removed() {
+    } else if editor.shown_edit().is_removed() {
         ("Removed from the clip", theme::keyframe())
-    } else if editor.speed() != media::Speed::NORMAL {
+    } else if editor.any_kept(|piece| piece.speed != media::Speed::NORMAL) {
         ("Re-encoded for the speed change", theme::smart())
-    } else if edit.reencodes() {
+    } else if editor.viewed_level_changes() {
         ("Re-encoded for volume and EQ", theme::smart())
-    } else if editor.piece_layout() == ::export::PieceLayout::Joined
-        && editor.kept_ranges().len() > 1
-    {
+    } else if editor.joins_stretches() {
         ("Re-encoded to join the pieces", theme::smart())
     } else if editor.rewrites_losslessly() {
         // A FLAC file's length lives in a header that copying can't fix.

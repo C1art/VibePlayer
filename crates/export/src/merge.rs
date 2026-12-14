@@ -20,8 +20,6 @@ pub(crate) struct MergedAudio {
     pub output_timebase: Timebase,
     /// The source streams mixed, by mixer slot.
     inputs: Vec<StreamIndex>,
-    /// By mixer slot.
-    effects: Vec<AudioEffects>,
     mix_target: AudioTarget,
     /// Opened for each piece, trimmed to it.
     decoders: Vec<AudioDecoder>,
@@ -57,7 +55,6 @@ impl MergedAudio {
         muxer: &mut Muxer,
         info: &MediaInfo,
         inputs: Vec<StreamIndex>,
-        audio: &AudioEdits,
         default_bit_rate: u64,
     ) -> Result<MergedAudio, ExportError> {
         let channels = |stream: StreamIndex| match info.stream(stream).map(|s| &s.details) {
@@ -87,17 +84,6 @@ impl MergedAudio {
             layout: target.layout.clone(),
             frame_size: None,
         };
-        let effects = inputs
-            .iter()
-            .map(|stream| {
-                let edit = audio.get(*stream);
-                AudioEffects {
-                    gain: edit.gain,
-                    equalizer: edit.equalizer,
-                    ..AudioEffects::default()
-                }
-            })
-            .collect();
         let index = muxer.add_encoded_stream(&mut encoder, demuxer, lead)?;
         Ok(MergedAudio {
             index,
@@ -110,7 +96,6 @@ impl MergedAudio {
             converter: SampleConverter::new(&target)?,
             sample_rate: i64::from(target.sample_rate.max(1)),
             inputs,
-            effects,
             mix_target,
             decoders: Vec::new(),
             encoder,
@@ -127,15 +112,16 @@ impl MergedAudio {
     pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
         self.decoders.clear();
         self.speed = piece.speed;
-        for (stream, effects) in self.inputs.iter().zip(&self.effects) {
+        for stream in &self.inputs {
             let effects = AudioEffects {
                 trim: Some(piece.range()),
                 speed: piece.speed,
-                ..*effects
+                ..AudioEffects::default()
             };
             let params = demuxer.stream_params(*stream)?;
-            self.decoders
-                .push(AudioDecoder::new(params, self.mix_target.clone(), effects)?);
+            let mut decoder = AudioDecoder::new(params, self.mix_target.clone(), effects)?;
+            decoder.set_levels(piece.levels_of(*stream));
+            self.decoders.push(decoder);
         }
         self.mixer = AudioMixer::new(
             self.mix_target.channel_count(),

@@ -1,6 +1,8 @@
 use cut::{Piece, Ticks};
-use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Stroke, pos2, vec2};
+use media::Speed;
 
+use super::PieceEdits;
 use super::export::CutView;
 use crate::theme;
 
@@ -14,6 +16,8 @@ pub struct TimelineInput {
     /// A split dragged from the first time to the second.
     pub move_split: Option<(Ticks, Ticks)>,
     pub remove_split: Option<Ticks>,
+    /// A split clicked, or `Some(None)` when the click was elsewhere.
+    pub select_split: Option<Option<Ticks>>,
     /// Keep or drop the piece containing this time.
     pub toggle_piece: Option<Ticks>,
 }
@@ -23,8 +27,9 @@ pub struct Timeline<'a> {
     pub position: Ticks,
     pub start: Ticks,
     pub end: Ticks,
-    pub pieces: &'a [Piece],
+    pub pieces: &'a [Piece<PieceEdits>],
     pub splits: &'a [Ticks],
+    pub selected_split: Option<Ticks>,
     /// Where each kept stretch really starts.
     pub cuts: &'a [CutView],
     pub keyframes: &'a [Ticks],
@@ -91,6 +96,24 @@ impl Timeline<'_> {
             Stroke::new(2.0, theme::accent()),
             egui::StrokeKind::Inside,
         );
+        if self.pieces.len() > 1 {
+            for piece in self.pieces {
+                paint_marks(&painter, span(piece.start, piece.end), &piece.edits);
+            }
+            // The piece the tools edit.
+            if let Some(piece) = self
+                .pieces
+                .iter()
+                .find(|piece| piece.start <= self.position && self.position < piece.end)
+            {
+                painter.rect_stroke(
+                    span(piece.start, piece.end).shrink(1.0),
+                    CornerRadius::same(4),
+                    Stroke::new(1.5, theme::TEXT.gamma_multiply(0.85)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
         self.paint_keyframes(&painter, rect, &x_of);
 
         let mut input = TimelineInput::default();
@@ -103,20 +126,29 @@ impl Timeline<'_> {
         }
         let mut dragged_split = None;
         for (index, &split) in self.splits.iter().enumerate() {
-            let response = split_grip(ui, track, x_of(split), index);
+            let selected = self.selected_split == Some(split);
+            let response = split_grip(ui, track, x_of(split), index, selected);
             if let Some(pointer) = response.interact_pointer_pos()
                 && response.dragged()
             {
                 let to = time_at(pointer.x);
                 input.move_split = Some((split, to));
-                dragged_split = Some(to);
+                input.select_split = Some(Some(split));
+                dragged_split = Some(split);
             }
-            if response.drag_stopped() {
+            if response.clicked() || response.drag_stopped() {
                 input.seek = Some(split);
+                input.select_split = Some(Some(split));
             }
             if response.double_clicked() {
                 input.remove_split = Some(split);
             }
+            response.context_menu(|ui| {
+                if ui.button("Remove split").clicked() {
+                    input.remove_split = Some(split);
+                    ui.close();
+                }
+            });
         }
         let start_handle = handle(ui, track, x_of(self.start), "start handle");
         let end_handle = handle(ui, track, x_of(self.end), "end handle");
@@ -142,6 +174,7 @@ impl Timeline<'_> {
             }
             if background.clicked() || background.drag_stopped() {
                 input.seek = Some(time_at(pointer.x));
+                input.select_split = Some(None);
             }
         }
         // While dragging, the playhead follows the pointer: the player's position jumps
@@ -245,8 +278,46 @@ fn piece_switch(ui: &mut egui::Ui, piece: Rect, kept: bool) -> bool {
     response.clicked()
 }
 
-/// A thin bar across the track where the clip is split.
-fn split_grip(ui: &mut egui::Ui, track: Rect, x: f32, index: usize) -> egui::Response {
+/// Small labels at the foot of a piece for what is done to it, when they fit.
+fn paint_marks(painter: &egui::Painter, piece: Rect, edits: &PieceEdits) {
+    let mut marks = Vec::new();
+    if edits.crop.is_some() {
+        marks.push("Crop".to_owned());
+    }
+    if edits.speed != Speed::NORMAL {
+        marks.push(format!("{}×", crate::controls::format_speed(edits.speed)));
+    }
+    if edits.changes_audio() {
+        marks.push("Audio".to_owned());
+    }
+    if marks.is_empty() {
+        return;
+    }
+    let galley = painter.layout_no_wrap(marks.join(" · "), FontId::proportional(10.5), theme::TEXT);
+    let padding = 5.0;
+    if galley.size().x + 2.0 * padding > piece.width() {
+        return;
+    }
+    let at = pos2(
+        piece.left() + padding,
+        piece.bottom() - galley.size().y - 3.0,
+    );
+    painter.rect_filled(
+        Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0)),
+        CornerRadius::same(3),
+        Color32::from_black_alpha(140),
+    );
+    painter.galley(at, galley, theme::TEXT);
+}
+
+/// A thin bar across the track where the clip is split; the selected one in the accent color.
+fn split_grip(
+    ui: &mut egui::Ui,
+    track: Rect,
+    x: f32,
+    index: usize,
+    selected: bool,
+) -> egui::Response {
     let rect = Rect::from_center_size(pos2(x, track.center().y), vec2(10.0, track.height() + 8.0));
     let response = ui
         .interact(
@@ -255,21 +326,20 @@ fn split_grip(ui: &mut egui::Ui, track: Rect, x: f32, index: usize) -> egui::Res
             Sense::click_and_drag(),
         )
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-        .on_hover_text("Split: drag to move, double-click to remove");
+        .on_hover_text("Split: drag to move; double-click, right-click or Delete to remove");
     let active = response.hovered() || response.dragged();
     let bar = Rect::from_center_size(
         rect.center(),
         vec2(if active { 5.0 } else { 3.0 }, track.height() + 4.0),
     );
-    ui.painter().rect_filled(
-        bar,
-        CornerRadius::same(2),
-        if active {
-            theme::TEXT
-        } else {
-            theme::TEXT.gamma_multiply(0.8)
-        },
-    );
+    let color = if selected {
+        theme::accent()
+    } else if active {
+        theme::TEXT
+    } else {
+        theme::TEXT.gamma_multiply(0.8)
+    };
+    ui.painter().rect_filled(bar, CornerRadius::same(2), color);
     response
 }
 

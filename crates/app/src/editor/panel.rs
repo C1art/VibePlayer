@@ -46,11 +46,18 @@ pub enum EditorAction {
     Seek(Ticks, SeekMode),
     StepBack,
     StepForward,
-    StartToKeyframe { forward: bool },
+    StartToKeyframe {
+        forward: bool,
+    },
+    /// Split at the playhead.
+    Split,
+    /// Keep or drop the piece under the playhead.
+    TogglePiece,
     PreviewSelection,
     AudioChanged,
-    SpeedChanged,
     PreferencesChanged,
+    Undo,
+    Redo,
     Export,
     Cancel,
     Open(PathBuf),
@@ -110,7 +117,7 @@ pub fn show(
             match editor.tool {
                 Tool::Trim => super::trim_card::show(ui, editor, position, &mut actions),
                 Tool::Crop => super::tool_cards::crop(ui, editor),
-                Tool::Speed => super::tool_cards::speed(ui, editor, &mut actions),
+                Tool::Speed => super::tool_cards::speed(ui, editor),
                 Tool::Audio => super::audio_card::show(ui, editor, slider_rows, &mut actions),
             }
         });
@@ -131,18 +138,22 @@ fn timeline(
     let input = Timeline {
         duration: editor.duration(),
         position,
-        start: editor.start,
-        end: editor.end,
+        start: editor.start(),
+        end: editor.end(),
         pieces: &pieces,
         splits: &splits,
+        selected_split: editor.selected_split(),
         cuts,
         keyframes: &keyframes,
         waveform: editor.waveform(),
     }
     .show(ui);
+    if let Some(selected) = input.select_split {
+        editor.select_split(selected);
+    }
     if let Some(start) = input.start {
         editor.set_start(start);
-        actions.push(EditorAction::Seek(editor.start, SeekMode::Keyframe));
+        actions.push(EditorAction::Seek(editor.start(), SeekMode::Keyframe));
     }
     if let Some(end) = input.end {
         editor.set_end(end);
@@ -188,6 +199,17 @@ fn transport(
                 actions.push(EditorAction::StepForward);
             }
         }
+        ui.add_space(6.0);
+        ui.add_enabled_ui(editor.can_undo(), |ui| {
+            if icon_button(ui, Icon::Undo, 30.0, "Undo (Ctrl + Z)").clicked() {
+                actions.push(EditorAction::Undo);
+            }
+        });
+        ui.add_enabled_ui(editor.can_redo(), |ui| {
+            if icon_button(ui, Icon::Redo, 30.0, "Redo (Ctrl + Y)").clicked() {
+                actions.push(EditorAction::Redo);
+            }
+        });
         ui.add_space(6.0);
         chip(ui, &clock(position));
         ui.label(
@@ -243,17 +265,18 @@ fn tabs(ui: &mut egui::Ui, editor: &mut Editor) {
             Tool::Crop => Segment {
                 label: "Crop",
                 tooltip: "Keep part of the picture",
-                marked: editor.crop().is_some(),
+                marked: editor.any_kept(|edits| edits.crop.is_some()),
             },
             Tool::Speed => Segment {
                 label: "Speed",
                 tooltip: "Speed the clip up or slow it down",
-                marked: editor.speed() != media::Speed::NORMAL,
+                marked: editor.any_kept(|edits| edits.speed != media::Speed::NORMAL),
             },
             Tool::Audio => Segment {
                 label: "Audio",
                 tooltip: "Volume, EQ and tracks",
-                marked: !editor.audio_changes().is_none(),
+                marked: editor.any_kept(super::PieceEdits::changes_audio)
+                    || !editor.track_changes().is_none(),
             },
         })
         .collect();
@@ -265,13 +288,21 @@ fn tabs(ui: &mut egui::Ui, editor: &mut Editor) {
         if let Some(index) = widgets::segmented(ui, &segments, picked) {
             editor.tool = tools[index];
         }
-        let note = match editor.tool {
-            Tool::Trim => Some((length_note(editor), theme::TEXT_DIM)),
-            Tool::Audio => {
+        // Which piece the tool edits, when there are several.
+        let piece = editor
+            .piece_number()
+            .map(|(number, count)| format!("Piece {number} of {count}"));
+        let note = match (editor.tool, piece) {
+            (Tool::Trim, _) => Some((length_note(editor), theme::TEXT_DIM)),
+            (Tool::Audio, piece) => {
                 let (note, color) = super::audio_card::note(editor);
-                Some((note.to_owned(), color))
+                let note = match piece {
+                    Some(piece) => format!("{piece} · {note}"),
+                    None => note.to_owned(),
+                };
+                Some((note, color))
             }
-            Tool::Crop | Tool::Speed => None,
+            (Tool::Crop | Tool::Speed, piece) => piece.map(|piece| (piece, theme::TEXT_DIM)),
         };
         if let Some((note, color)) = note {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -284,11 +315,7 @@ fn tabs(ui: &mut egui::Ui, editor: &mut Editor) {
 /// How long the export will be, and in how many pieces.
 fn length_note(editor: &Editor) -> String {
     let kept = editor.kept_ranges();
-    let total = kept
-        .iter()
-        .map(|&(start, end)| end - start)
-        .fold(Ticks::ZERO, |sum, length| sum + length);
-    let length = clock(editor.speed().media_to_wall(total));
+    let length = clock(editor.output_length());
     match kept.len() {
         0 | 1 => format!("Length {length}"),
         count => format!("{count} pieces · Length {length}"),

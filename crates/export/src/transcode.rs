@@ -1,13 +1,12 @@
 //! The cut-on video decoded and encoded again, for crop or speed.
 
-use cut::{StreamIndex, Ticks, Timebase};
+use cut::{Crop, StreamIndex, Ticks, Timebase, VideoQuality};
 use media::{
     Demuxer, HardwareDecoding, Muxer, Packet, Speed, TargetCodec, TranscodeSettings, VideoDecoder,
     VideoOptions, VideoTranscoder,
 };
 
 use crate::ExportError;
-use crate::job::VideoEdits;
 use crate::placement::Placement;
 
 /// What frames are stamped in on the way through the encoder.
@@ -21,37 +20,40 @@ pub(crate) struct VideoReencode {
     /// Opened for each piece.
     decoder: Option<VideoDecoder>,
     transcoder: VideoTranscoder,
-    /// One source frame in microseconds, when faster than normal: no more than one frame is
-    /// kept per such slot, so the output never runs at a higher rate than the source.
+    /// One source frame in microseconds: in pieces faster than normal no more than one frame
+    /// is kept per such slot, so the output never runs at a higher rate than the source.
     slot: Option<Ticks>,
     last_slot: Option<i64>,
     last_pts: Option<Ticks>,
 }
 
 impl VideoReencode {
+    /// `crop` is the first piece's, which sets the picture size; `slowest` is the speed of
+    /// the slowest piece, which sets the frame rate.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         demuxer: &Demuxer,
         muxer: &mut Muxer,
         input: StreamIndex,
         extension: &str,
         frame_rate: Option<(i32, i32)>,
-        edits: &VideoEdits,
+        crop: Option<Crop>,
+        slowest: Speed,
+        quality: VideoQuality,
     ) -> Result<VideoReencode, ExportError> {
         let params = demuxer.stream_params(input)?;
         let input_timebase = params.timebase();
         let settings = TranscodeSettings {
             codec: TargetCodec::for_source(&params, extension),
-            quality: edits.quality,
-            crop: edits.crop,
-            frame_rate: Some(output_rate(frame_rate, edits.speed)),
+            quality,
+            crop,
+            frame_rate: Some(output_rate(frame_rate, slowest)),
             timebase: ENCODER_TIMEBASE,
             global_header: muxer.needs_global_header(),
         };
         let mut transcoder = VideoTranscoder::open(&params, &settings)?;
         let index = muxer.add_transcoded_stream(&mut transcoder, demuxer, input)?;
-        let slot = (edits.speed > Speed::NORMAL)
-            .then(|| frame_rate.and_then(frame_length))
-            .flatten();
+        let slot = frame_rate.and_then(frame_length);
         Ok(VideoReencode {
             index,
             input_timebase,
@@ -70,7 +72,8 @@ impl VideoReencode {
         self.transcoder.encoder_name()
     }
 
-    pub fn begin(&mut self, demuxer: &Demuxer) -> Result<(), ExportError> {
+    pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
+        self.transcoder.set_crop(piece.crop)?;
         let options = VideoOptions {
             hardware: HardwareDecoding::Auto,
             high_bit_depth: true,
@@ -102,7 +105,9 @@ impl VideoReencode {
                 if source < start || source >= end {
                     continue;
                 }
-                if let Some(slot) = self.slot {
+                if piece.speed > Speed::NORMAL
+                    && let Some(slot) = self.slot
+                {
                     let wall = piece.place(source, self.input_timebase, Timebase::MICROS);
                     let number = wall.0.div_euclid(slot.0.max(1));
                     if self.last_slot.is_some_and(|last| number <= last) {

@@ -3,7 +3,7 @@
 use cut::{StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEffects, AudioEncoder, AudioFrame, AudioTarget, Demuxer, Muxer, Packet,
-    SampleConverter, TrackEdit,
+    SampleConverter,
 };
 
 use crate::ExportError;
@@ -14,7 +14,6 @@ pub(crate) struct Reencode {
     pub input_timebase: Timebase,
     pub output_timebase: Timebase,
     input: StreamIndex,
-    effects: AudioEffects,
     /// Opened for each piece, trimmed to it.
     decoder: Option<AudioDecoder>,
     decoded: AudioTarget,
@@ -33,7 +32,6 @@ impl Reencode {
         muxer: &mut Muxer,
         input: StreamIndex,
         input_timebase: Timebase,
-        edit: &TrackEdit,
         bit_rate: u64,
         joined: bool,
     ) -> Result<Reencode, ExportError> {
@@ -58,11 +56,6 @@ impl Reencode {
             input_timebase,
             output_timebase: input_timebase,
             input,
-            effects: AudioEffects {
-                gain: edit.gain,
-                equalizer: edit.equalizer,
-                ..AudioEffects::default()
-            },
             decoder: None,
             decoded,
             converter,
@@ -77,10 +70,12 @@ impl Reencode {
         let effects = AudioEffects {
             trim: Some(piece.range()),
             speed: piece.speed,
-            ..self.effects
+            ..AudioEffects::default()
         };
         let params = demuxer.stream_params(self.input)?;
-        self.decoder = Some(AudioDecoder::new(params, self.decoded.clone(), effects)?);
+        let mut decoder = AudioDecoder::new(params, self.decoded.clone(), effects)?;
+        decoder.set_levels(piece.levels_of(self.input));
+        self.decoder = Some(decoder);
         Ok(())
     }
 

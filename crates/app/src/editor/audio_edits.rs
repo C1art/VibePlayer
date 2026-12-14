@@ -1,4 +1,5 @@
-//! The editor's audio state: per-track edits, the track in view, and its waveform.
+//! The editor's audio state: each piece's volume and EQ by track, the tracks removed or
+//! merged for the whole clip, the track in view, and its waveform.
 
 use cut::StreamIndex;
 use library::TrackSession;
@@ -8,8 +9,20 @@ use playback::AudioSelection;
 use super::Editor;
 
 impl Editor {
-    pub fn audio_changes(&self) -> &AudioEdits {
-        &self.audio
+    /// What the player plays with under the playhead: that piece's levels, and the tracks
+    /// kept and merged.
+    pub fn heard_edits(&self) -> AudioEdits {
+        let mut edits = self.state.tracks.clone();
+        for (stream, level) in self.focused().audio.iter() {
+            let keep = edits.get(stream).keep;
+            edits.set(stream, TrackEdit { keep, ..level });
+        }
+        edits
+    }
+
+    /// Which tracks are removed and whether the rest are merged, for the whole clip.
+    pub fn track_changes(&self) -> &AudioEdits {
+        &self.state.tracks
     }
 
     pub fn audio_streams(&self) -> &[StreamIndex] {
@@ -41,27 +54,60 @@ impl Editor {
         }
     }
 
+    /// A track's edit as the controls show it: its level in the edited piece, and whether
+    /// the clip keeps it.
+    fn track_edit(&self, stream: StreamIndex) -> TrackEdit {
+        TrackEdit {
+            keep: self.state.tracks.get(stream).keep,
+            ..self.focused().audio.get(stream)
+        }
+    }
+
     /// The edit the audio controls show: the viewed track's, or the first track's for all.
     pub fn shown_edit(&self) -> TrackEdit {
         self.viewed_tracks()
             .first()
-            .map(|stream| self.audio.get(*stream))
+            .map(|stream| self.track_edit(*stream))
             .unwrap_or_default()
+    }
+
+    /// Some kept piece changes the level or EQ of a viewed track.
+    pub fn viewed_level_changes(&self) -> bool {
+        let viewed = self.viewed_tracks();
+        self.any_kept(|piece| {
+            viewed
+                .iter()
+                .any(|stream| piece.audio.get(*stream).reencodes())
+        })
     }
 
     /// The viewed tracks have different edits, so the controls show only the first's.
     pub fn viewed_edits_differ(&self) -> bool {
-        let mut edits = self.viewed_tracks().into_iter().map(|s| self.audio.get(s));
+        let mut edits = self.viewed_tracks().into_iter().map(|s| self.track_edit(s));
         let first = edits.next();
         edits.any(|edit| Some(edit) != first)
     }
 
-    /// Changes the viewed track, or every track when all are in view.
+    /// Changes the viewed track, or every track when all are in view: its level in the
+    /// edited piece, and whether the whole clip keeps it.
     pub fn edit_audio(&mut self, change: impl Fn(&mut TrackEdit)) {
         for stream in self.viewed_tracks() {
-            let mut edit = self.audio.get(stream);
+            let mut edit = self.track_edit(stream);
             change(&mut edit);
-            self.audio.set(stream, edit);
+            let keep = TrackEdit {
+                keep: edit.keep,
+                ..TrackEdit::default()
+            };
+            self.state.tracks.set(stream, keep);
+            let level = TrackEdit {
+                keep: TrackKeep::Keep,
+                ..edit
+            };
+            self.state
+                .pieces
+                .edits_at_mut(self.focus)
+                .audio
+                .set(stream, level);
         }
         self.result = None;
         self.waveform_view_stale = true;
@@ -75,12 +121,12 @@ impl Editor {
     }
 
     pub fn merges_tracks(&self) -> bool {
-        self.audio.output == media::TrackOutput::Merged
+        self.state.tracks.output == media::TrackOutput::Merged
     }
 
     /// Mixes the kept tracks into one on export, or keeps them apart.
     pub fn set_merge_tracks(&mut self, merge: bool) {
-        self.audio.output = if merge {
+        self.state.tracks.output = if merge {
             media::TrackOutput::Merged
         } else {
             media::TrackOutput::Separate
@@ -89,8 +135,10 @@ impl Editor {
     }
 
     /// Lets the player be heard as the export will be: the viewed tracks, with their edits.
-    pub fn preview_audio(&self, player: &mut playback::Player) {
-        player.set_audio_edits(self.audio.clone());
+    pub fn preview_audio(&mut self, player: &mut playback::Player) {
+        let heard = self.heard_edits();
+        player.set_audio_edits(heard.clone());
+        self.previewed = Some((self.speed(), heard));
         if player.opened().and_then(|o| o.audio) != Some(self.audio_view) {
             player.select_audio(self.audio_view);
         }
@@ -109,7 +157,7 @@ impl Editor {
         let kept: Vec<StreamIndex> = viewed
             .iter()
             .copied()
-            .filter(|stream| !self.audio.get(*stream).is_removed())
+            .filter(|stream| !self.state.tracks.get(*stream).is_removed())
             .collect();
         let shown = if kept.is_empty() { &viewed } else { &kept };
         self.waveform_view = waveform.peaks(shown);

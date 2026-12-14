@@ -69,20 +69,57 @@ impl Equalizer {
         *self == Equalizer::default()
     }
 
-    fn filters(&self) -> String {
+    /// The filters, each with `options` (e.g. `:enable=...`) added.
+    fn filters(&self, options: &str) -> String {
         let mut chain = String::new();
         let db = |gain: Decibels| f32::from(gain.0) / 10.0;
         if self.bass.0 != 0 {
-            let _ = write!(chain, "bass=g={:.1}:f=100,", db(self.bass));
+            let _ = write!(chain, "bass=g={:.1}:f=100{options},", db(self.bass));
         }
         if self.mid.0 != 0 {
-            let _ = write!(chain, "equalizer=f=1000:t=o:w=1.5:g={:.1},", db(self.mid));
+            let _ = write!(
+                chain,
+                "equalizer=f=1000:t=o:w=1.5:g={:.1}{options},",
+                db(self.mid)
+            );
         }
         if self.treble.0 != 0 {
-            let _ = write!(chain, "treble=g={:.1}:f=6000,", db(self.treble));
+            let _ = write!(chain, "treble=g={:.1}:f=6000{options},", db(self.treble));
         }
         chain
     }
+}
+
+/// Volume and EQ over a stretch of the source, for export: from the first time to the second
+/// in absolute microseconds. They change at the first frame past a boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelSpan {
+    pub from: Ticks,
+    pub to: Ticks,
+    pub gain: Decibels,
+    pub equalizer: Equalizer,
+}
+
+/// Gain and EQ filters that each act only inside their span, measured on the input timeline.
+fn span_filters(spans: &[LevelSpan]) -> String {
+    let mut chain = String::new();
+    for span in spans {
+        let seconds = |ticks: Ticks| ticks.0 as f64 / 1_000_000.0;
+        let enable = format!(
+            ":enable='gte(t,{:.6})*lt(t,{:.6})'",
+            seconds(span.from),
+            seconds(span.to)
+        );
+        chain.push_str(&span.equalizer.filters(&enable));
+        if span.gain.0 != 0 {
+            let _ = write!(
+                chain,
+                "volume={:.1}dB{enable},",
+                f32::from(span.gain.0) / 10.0
+            );
+        }
+    }
+    chain
 }
 
 /// Changes applied to decoded audio before output.
@@ -221,6 +258,8 @@ pub struct AudioDecoder {
     codec: CodecContext,
     target: AudioTarget,
     effects: AudioEffects,
+    /// Replace the effects' gain and EQ when set.
+    levels: Vec<LevelSpan>,
     filter: Option<ActiveFilter>,
     filter_drained: bool,
     decoded: Frame,
@@ -239,6 +278,7 @@ impl AudioDecoder {
             params,
             target,
             effects,
+            levels: Vec::new(),
             filter: None,
             filter_drained: false,
             decoded: Frame::new()?,
@@ -259,6 +299,15 @@ impl AudioDecoder {
     pub fn set_effects(&mut self, effects: AudioEffects) {
         if effects != self.effects {
             self.effects = effects;
+            self.filter = None;
+        }
+    }
+
+    /// Gain and EQ that change over the source, in place of the effects' own. Set before
+    /// decoding starts.
+    pub fn set_levels(&mut self, levels: Vec<LevelSpan>) {
+        if levels != self.levels {
+            self.levels = levels;
             self.filter = None;
         }
     }
@@ -360,8 +409,10 @@ impl AudioDecoder {
                 end.rescale(Timebase::MICROS, samples).0
             );
         }
+        // Spans are timed on the source, so they go before `atempo` restamps the frames.
+        description.push_str(&span_filters(&self.levels));
         description.push_str(&self.effects.speed.atempo_chain());
-        description.push_str(&self.effects.equalizer.filters());
+        description.push_str(&self.effects.equalizer.filters(""));
         if self.effects.gain.0 != 0 {
             let _ = write!(
                 description,

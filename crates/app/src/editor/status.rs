@@ -53,9 +53,11 @@ pub(super) fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -
 
 /// Why the whole video (or, without one, the audio) is re-encoded.
 fn reencode(editor: &Editor) -> Status {
-    let reason = match (editor.crop().is_some(), editor.is_audio_only()) {
-        (true, _) if editor.speed() != media::Speed::NORMAL => "crop and speed change",
-        (true, _) => "crop",
+    let cropped = editor.any_kept(|edits| edits.crop.is_some());
+    let sped = editor.any_kept(|edits| edits.speed != media::Speed::NORMAL);
+    let reason = match (cropped, sped) {
+        (true, true) => "crop and speed change",
+        (true, false) => "crop",
         (false, _) => "speed change",
     };
     let text = if editor.is_audio_only() {

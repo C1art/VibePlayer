@@ -18,7 +18,7 @@ pub(super) fn show(
     actions: &mut Vec<EditorAction>,
 ) {
     points(ui, editor, actions);
-    pieces(ui, editor, position);
+    pieces(ui, editor, position, actions);
     if !editor.is_audio_only() {
         cut_switches(ui, editor, actions);
     }
@@ -28,12 +28,12 @@ fn points(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         dim(ui, "Start");
-        if chip(ui, &clock(editor.start))
+        if chip(ui, &clock(editor.start()))
             .on_hover_text("Go to the start")
             .interact(egui::Sense::click())
             .clicked()
         {
-            actions.push(EditorAction::Seek(editor.start, SeekMode::Exact));
+            actions.push(EditorAction::Seek(editor.start(), SeekMode::Exact));
         }
         if !editor.is_audio_only() {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -47,27 +47,35 @@ fn points(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<EditorAction>) {
         }
         ui.add_space(14.0);
         dim(ui, "End");
-        if chip(ui, &clock(editor.end))
+        if chip(ui, &clock(editor.end()))
             .on_hover_text("Go to the end")
             .interact(egui::Sense::click())
             .clicked()
         {
-            actions.push(EditorAction::Seek(editor.end, SeekMode::Exact));
+            actions.push(EditorAction::Seek(editor.end(), SeekMode::Exact));
         }
     });
 }
 
-fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
+fn pieces(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    position: Ticks,
+    actions: &mut Vec<EditorAction>,
+) {
     let pieces = editor.pieces();
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let inside = position > editor.start && position < editor.end;
+        let inside = position > editor.start() && position < editor.end();
         if button_enabled(ui, Kind::Secondary, Some(Icon::Scissors), "Split", inside)
-            .on_hover_text("Split the clip at the playhead (X)")
+            .on_hover_text(format!(
+                "Split the clip at the playhead ({})",
+                editor.split_shortcut
+            ))
             .on_disabled_hover_text("Move the playhead inside the clip to split it")
             .clicked()
         {
-            editor.split_at(position);
+            actions.push(EditorAction::Split);
         }
         let several = pieces.len() > 1;
         let kept = several && editor.kept_at(position);
@@ -81,7 +89,7 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
             .on_disabled_hover_text("Split the clip first")
             .clicked()
         {
-            editor.toggle_piece(position);
+            actions.push(EditorAction::TogglePiece);
         }
         if several
             && button(ui, Kind::Ghost, None, "Join all")
@@ -92,7 +100,7 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
         }
         if editor.kept_ranges().len() > 1 {
             ui.add_space(12.0);
-            let picked = usize::from(editor.layout == PieceLayout::Separate);
+            let picked = usize::from(editor.layout() == PieceLayout::Separate);
             let segments = [
                 Segment {
                     label: "One file",
@@ -106,12 +114,11 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
                 },
             ];
             if let Some(index) = widgets::segmented(ui, &segments, picked) {
-                editor.layout = if index == 1 {
+                editor.set_layout(if index == 1 {
                     PieceLayout::Separate
                 } else {
                     PieceLayout::Joined
-                };
-                editor.result = None;
+                });
             }
         }
     });
@@ -120,8 +127,10 @@ fn pieces(ui: &mut egui::Ui, editor: &mut Editor, position: Ticks) {
 fn cut_switches(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>) {
     row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 24.0;
-        if widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap start to keyframes")
-            .on_hover_text("Dragging the start sticks to keyframes, where a lossless cut can begin")
+        if widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap to keyframes")
+            .on_hover_text(
+                "The start and splits stick to keyframes, where a lossless cut can begin",
+            )
             .changed()
         {
             actions.push(EditorAction::PreferencesChanged);

@@ -3,9 +3,10 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use ::export::{ExportJob, ExportRequest};
-use cut::{CutError, CutPlan, Ticks};
+use ::export::{AudioSpan, ExportJob, ExportRequest, PieceLayout, Segment};
+use cut::{Crop, CutError, Ticks};
 use library::log;
+use media::{AudioEdits, Speed};
 
 use super::Editor;
 use super::audio_edits::describe_audio;
@@ -26,7 +27,18 @@ impl fmt::Display for PlanError {
     }
 }
 
-pub type Plans = Result<Vec<CutPlan>, PlanError>;
+/// Each file's segments, planned.
+pub type Plans = Result<Vec<Vec<Segment>>, PlanError>;
+
+/// Neighbouring kept pieces with the same crop and speed, in player microseconds; their
+/// video is cut as one. Each piece's audio level is a span of it.
+struct Stretch {
+    start: Ticks,
+    end: Ticks,
+    crop: Option<Crop>,
+    speed: Speed,
+    levels: Vec<(Ticks, Ticks, AudioEdits)>,
+}
 
 /// Where one kept stretch really lands, in player microseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,41 +52,123 @@ pub struct CutView {
 }
 
 impl Editor {
-    /// One plan per kept stretch, once every start's keyframe is known; `None` while looking.
+    /// The kept pieces grouped into files (one unless saved separately), and each file into
+    /// stretches cut as one.
+    fn stretches(&self) -> Vec<Vec<Stretch>> {
+        let separate = self.piece_layout() == PieceLayout::Separate;
+        let mut files: Vec<Vec<Stretch>> = Vec::new();
+        let mut last_end = None;
+        for piece in self.pieces().into_iter().filter(|piece| piece.kept) {
+            let follows = last_end == Some(piece.start);
+            last_end = Some(piece.end);
+            if files.is_empty() || (separate && !follows) {
+                files.push(Vec::new());
+            }
+            let Some(file) = files.last_mut() else {
+                continue;
+            };
+            let level = (piece.start, piece.end, piece.edits.audio.clone());
+            match file.last_mut() {
+                Some(last)
+                    if follows
+                        && last.crop == piece.edits.crop
+                        && last.speed == piece.edits.speed =>
+                {
+                    last.end = piece.end;
+                    last.levels.push(level);
+                }
+                _ => file.push(Stretch {
+                    start: piece.start,
+                    end: piece.end,
+                    crop: piece.edits.crop,
+                    speed: piece.edits.speed,
+                    levels: vec![level],
+                }),
+            }
+        }
+        files
+    }
+
+    /// Some file joins stretches cut apart, so its audio is re-encoded at the joins.
+    pub fn joins_stretches(&self) -> bool {
+        self.stretches().iter().any(|file| file.len() > 1)
+    }
+
+    /// Every file's segments planned, once every start's keyframe is known; `None` while
+    /// looking.
     pub fn plans(&mut self) -> Option<Plans> {
-        let requests: Vec<_> = self
-            .kept_ranges()
-            .into_iter()
-            .map(|(start, end)| self.request(start, end))
-            .collect();
-        if requests.is_empty() {
+        let files = self.stretches();
+        if files.is_empty() {
             return Some(Err(PlanError::NothingKept));
         }
-        let starts: Vec<Ticks> = requests.iter().map(|request| request.start).collect();
-        let spans = self.keyframes.lookup(&starts)?;
-        // A re-encode starts every piece exactly where asked; a smart head would be wasted.
-        let smart = self.uses_smart_cut() && !self.reencodes();
-        let plans =
-            requests
+        let starts: Vec<Ticks> = files
+            .iter()
+            .flatten()
+            .map(|stretch| self.to_stream(stretch.start))
+            .collect();
+        let mut spans = self.keyframes.lookup(&starts)?.into_iter();
+        let mut planned = Vec::with_capacity(files.len());
+        for file in files {
+            // A re-encode starts every piece exactly where asked; a smart head would be wasted.
+            let reencoded = file
                 .iter()
-                .zip(spans)
-                .map(|(request, span)| match (span.before, span.after) {
+                .any(|stretch| stretch.crop.is_some() || stretch.speed != Speed::NORMAL);
+            let smart = self.uses_smart_cut() && !reencoded;
+            let mut segments = Vec::with_capacity(file.len());
+            for stretch in file {
+                let span = spans.next()?;
+                let request = self.request(stretch.start, stretch.end);
+                let plan = match (span.before, span.after) {
                     (None, Some(first)) => request.plan_from_first_keyframe(first),
                     _ if smart => request.plan_smart(span.before, span.after, &span.frame_times),
                     _ => request.plan(span.before),
+                };
+                let plan = match plan {
+                    Ok(plan) => plan,
+                    Err(error) => return Some(Err(PlanError::Cut(error))),
+                };
+                let mut levels: Vec<AudioSpan> = stretch
+                    .levels
+                    .into_iter()
+                    .map(|(start, end, edits)| AudioSpan {
+                        start: self.to_stream(start),
+                        end: self.to_stream(end),
+                        edits,
+                    })
+                    .collect();
+                // Audio the cut keeps outside the asked range (back to a keyframe) takes the
+                // level of the piece next to it.
+                if let Some(first) = levels.first_mut() {
+                    first.start = first.start.min(plan.start);
+                }
+                if let Some(last) = levels.last_mut() {
+                    last.end = last.end.max(plan.end);
+                }
+                segments.push(Segment {
+                    plan,
+                    crop: stretch.crop,
+                    speed: stretch.speed,
+                    levels,
                 });
-        Some(plans.collect::<Result<_, _>>().map_err(PlanError::Cut))
+            }
+            planned.push(segments);
+        }
+        Some(Ok(planned))
     }
 
-    /// Where each plan really cuts, as the export will do it.
-    pub fn cut_views(&self, plans: &[CutPlan]) -> Vec<CutView> {
-        plans
+    /// Where each segment really cuts, as the export will do it.
+    pub fn cut_views(&self, files: &[Vec<Segment>]) -> Vec<CutView> {
+        files
             .iter()
-            .map(|plan| {
-                let plan = if self.reencodes() {
-                    plan.exact()
+            .flat_map(|file| {
+                let reencoded = file.iter().any(Segment::reencodes_video);
+                file.iter().map(move |segment| (segment, reencoded))
+            })
+            .map(|(segment, reencoded)| {
+                let plan = if reencoded {
+                    segment.plan.exact()
                 } else {
-                    *plan
+                    segment.plan
                 };
                 let smart = plan.reencode.filter(|head| head.frames > 0);
                 CutView {
@@ -113,7 +207,7 @@ impl Editor {
     }
 
     fn export_to(&mut self, output: PathBuf) {
-        let pieces = match self.plans() {
+        let files = match self.plans() {
             Some(Ok(plans)) => plans,
             Some(Err(error)) => {
                 self.result = Some(Err(capitalized(&error.to_string())));
@@ -125,35 +219,45 @@ impl Editor {
             }
         };
         self.result = None;
-        let ranges: Vec<String> = pieces
+        let described: Vec<String> = files
             .iter()
-            .map(|plan| format!("{}..{}", plan.start.0, plan.end.0))
+            .map(|file| {
+                let segments: Vec<String> = file
+                    .iter()
+                    .map(|segment| {
+                        format!(
+                            "{}..{} crop {:?} speed {}% smart {} levels {}",
+                            segment.plan.start.0,
+                            segment.plan.end.0,
+                            segment.crop,
+                            segment.speed.percent(),
+                            segment.plan.reencode.map_or(0, |head| head.frames),
+                            segment
+                                .levels
+                                .iter()
+                                .map(|span| describe_audio(&span.edits))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        )
+                    })
+                    .collect();
+                format!("[{}]", segments.join(", "))
+            })
             .collect();
-        let video = self.video_edits();
         log::info(format!(
-            "exporting {} to {}: ticks {} of stream {}, {:?}, smart cut {}, crop {:?}, \
-             speed {}%, audio {}",
+            "exporting {} to {}: stream {}, files {}, tracks {}",
             self.source.display(),
             output.display(),
-            ranges.join(", "),
             self.stream.0,
-            self.piece_layout(),
-            pieces
-                .iter()
-                .filter_map(|plan| plan.reencode)
-                .map(|head| head.frames)
-                .sum::<u32>(),
-            video.crop,
-            video.speed.percent(),
-            describe_audio(&self.audio)
+            described.join(" "),
+            describe_audio(&self.state.tracks)
         ));
         self.export = Some(ExportJob::start(ExportRequest {
             source: self.source.clone(),
             output,
-            pieces,
-            layout: self.piece_layout(),
-            video,
-            audio: self.audio.clone(),
+            files,
+            audio: self.state.tracks.clone(),
+            quality: self.quality,
         }));
     }
 

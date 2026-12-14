@@ -66,13 +66,20 @@ fn export(
     plan: cut::CutPlan,
     audio: AudioEdits,
 ) -> Result<export::ExportResult, ExportError> {
+    let levels = vec![export::AudioSpan {
+        start: plan.start,
+        end: plan.end,
+        edits: audio.clone(),
+    }];
     let request = ExportRequest {
         source: source.to_path_buf(),
         output: out.to_path_buf(),
-        pieces: vec![plan],
-        layout: export::PieceLayout::Joined,
-        video: export::VideoEdits::default(),
+        files: vec![vec![export::Segment {
+            levels,
+            ..export::Segment::plain(plan)
+        }]],
         audio,
+        quality: cut::VideoQuality::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {})
 }

@@ -23,7 +23,9 @@ mod transcode;
 mod video;
 mod video_frame;
 
-pub use audio::{AudioDecoder, AudioEffects, AudioFrame, AudioTarget, Decibels, Equalizer, Speed};
+pub use audio::{
+    AudioDecoder, AudioEffects, AudioFrame, AudioTarget, Decibels, Equalizer, LevelSpan, Speed,
+};
 pub use audio_edits::{AudioEdits, TrackEdit, TrackKeep, TrackOutput};
 pub use color::{ColorInfo, ColorRange, Matrix, Primaries, Transfer};
 pub use cover_art::cover_art;

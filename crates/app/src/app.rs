@@ -392,13 +392,17 @@ impl eframe::App for VibePlayerApp {
         actions.extend(shortcuts::read(
             &ctx,
             i64::from(self.settings.seek_step_seconds),
+            &self.settings.editor.split_key,
         ));
         self.poll_session(&ctx, frame, now);
         self.end_preview();
-        if let Some(editor) = &mut self.editor
-            && editor.poll()
-        {
-            ctx.request_repaint();
+        if let Some(editor) = &mut self.editor {
+            if let Some(session) = &mut self.session {
+                editor.follow_player(&mut session.player);
+            }
+            if editor.poll() {
+                ctx.request_repaint();
+            }
         }
 
         let area = ui.max_rect();
@@ -421,8 +425,17 @@ impl eframe::App for VibePlayerApp {
             }
             Some(_) => self.show_player(ui, area, &mut actions),
         };
-        if self.help_open {
-            shortcut_help::show(&ctx, &mut self.help_open);
+        if self.help_open
+            && shortcut_help::show(
+                &ctx,
+                &mut self.help_open,
+                &mut self.settings.editor.split_key,
+            )
+        {
+            self.save_settings();
+            if let Some(editor) = &mut self.editor {
+                editor.load_preferences(&self.settings.editor);
+            }
         }
         let mut settings_changed = false;
         if self.settings_open {

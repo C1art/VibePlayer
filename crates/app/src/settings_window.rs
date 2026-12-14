@@ -85,7 +85,7 @@ pub fn show(
             changed |= widgets::toggle(
                 ui,
                 &mut settings.editor.snap_to_keyframes,
-                "Snap start to keyframes",
+                "Snap to keyframes",
             )
             .changed();
             changed |= widgets::toggle(

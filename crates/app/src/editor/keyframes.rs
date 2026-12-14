@@ -180,6 +180,18 @@ pub fn snap_start(keyframes: &[Ticks], target: Ticks, end: Ticks) -> Option<Tick
     }
 }
 
+/// The keyframe closest to `target` strictly between `low` and `high`.
+pub fn nearest_between(
+    keyframes: &[Ticks],
+    target: Ticks,
+    low: Ticks,
+    high: Ticks,
+) -> Option<Ticks> {
+    let first = keyframes.partition_point(|&k| k <= low);
+    let last = keyframes.partition_point(|&k| k < high);
+    nearest(keyframes.get(first..last)?, target)
+}
+
 /// The last keyframe strictly before `target`.
 pub fn previous(keyframes: &[Ticks], target: Ticks) -> Option<Ticks> {
     let at = keyframes.partition_point(|&k| k < target);
@@ -215,6 +227,18 @@ mod tests {
         assert_eq!(
             snap_start(&KEYS, Ticks(1_800), Ticks(5_000)),
             Some(Ticks(2_000))
+        );
+    }
+
+    #[test]
+    fn a_snapped_split_stays_between_its_neighbours() {
+        assert_eq!(
+            nearest_between(&KEYS, Ticks(1_900), Ticks(0), Ticks(2_000)),
+            Some(Ticks(1_000))
+        );
+        assert_eq!(
+            nearest_between(&KEYS, Ticks(500), Ticks(0), Ticks(1_000)),
+            None
         );
     }
 

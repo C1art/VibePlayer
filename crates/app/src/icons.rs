@@ -27,6 +27,8 @@ pub enum Icon {
     Settings,
     /// A music note, for audio files.
     Music,
+    Undo,
+    Redo,
 }
 
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -49,6 +51,24 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 [p(0.25, -0.95), p(0.75, -0.55), p(0.2, -0.3)],
                 color,
             );
+        }
+        Icon::Undo | Icon::Redo => {
+            // A hook over the top, its arrowhead pointing down at the start; redo mirrored.
+            let flip = if icon == Icon::Undo { 1.0 } else { -1.0 };
+            let (from, to) = if icon == Icon::Undo {
+                (std::f32::consts::PI, 2.0 * std::f32::consts::PI + 0.9)
+            } else {
+                (0.0, -std::f32::consts::PI - 0.9)
+            };
+            arc(painter, p(0.1 * flip, 0.2), s * 0.55, from, to, stroke);
+            let (outer, inner) = (p(-0.72 * flip, 0.16), p(-0.18 * flip, 0.16));
+            // Mirroring turns the winding around; the fill wants it one way.
+            let base = if icon == Icon::Undo {
+                [outer, inner]
+            } else {
+                [inner, outer]
+            };
+            triangle(painter, [base[0], base[1], p(-0.45 * flip, 0.6)], color);
         }
         Icon::StepBack | Icon::StepForward => {
             let flip = if icon == Icon::StepBack { -1.0 } else { 1.0 };

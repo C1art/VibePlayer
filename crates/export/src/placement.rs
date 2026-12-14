@@ -1,5 +1,7 @@
-use cut::{CutPlan, StreamIndex, Ticks, Timebase};
-use media::{Packet, Speed};
+use cut::{Crop, CutPlan, StreamIndex, Ticks, Timebase};
+use media::{LevelSpan, Packet, Speed};
+
+use crate::job::AudioSpan;
 
 /// A kept piece and where it begins in the output.
 #[derive(Clone, Copy, Debug)]
@@ -9,9 +11,35 @@ pub(crate) struct Placement<'a> {
     pub offset: Ticks,
     /// How fast the piece plays in the output.
     pub speed: Speed,
+    pub crop: Option<Crop>,
+    /// In the plan's timebase.
+    pub levels: &'a [AudioSpan],
 }
 
 impl Placement<'_> {
+    /// The gain and EQ of `stream` over the piece, timed in absolute microseconds; none when
+    /// its level never changes.
+    pub fn levels_of(&self, stream: StreamIndex) -> Vec<LevelSpan> {
+        let timebase = self.plan.timebase;
+        let spans: Vec<LevelSpan> = self
+            .levels
+            .iter()
+            .map(|span| {
+                let edit = span.edits.get(stream);
+                LevelSpan {
+                    from: span.start.rescale(timebase, Timebase::MICROS),
+                    to: span.end.rescale(timebase, Timebase::MICROS),
+                    gain: edit.gain,
+                    equalizer: edit.equalizer,
+                }
+            })
+            .collect();
+        let changed = spans
+            .iter()
+            .any(|span| span.gain.0 != 0 || !span.equalizer.is_flat());
+        if changed { spans } else { Vec::new() }
+    }
+
     /// A source timestamp stamped in `input`, moved onto the output timeline in `output`.
     pub fn place(&self, ticks: Ticks, input: Timebase, output: Timebase) -> Ticks {
         let rebased = self.plan.rebase(ticks, input);
