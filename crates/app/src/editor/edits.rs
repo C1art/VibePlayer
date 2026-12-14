@@ -2,10 +2,18 @@
 //! playhead.
 
 use ::export::PieceLayout;
-use cut::{Aspect, Crop, Piece, Pieces, Ticks};
+use cut::{Aspect, Crop, Piece, Ticks};
 use media::Speed;
 
-use super::{Editor, PieceEdits, Tool, keyframes};
+use super::{Editor, PieceEdits, keyframes};
+
+/// The settings each piece has its own of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceSetting {
+    Crop,
+    Speed,
+    Audio,
+}
 
 impl Editor {
     pub fn start(&self) -> Ticks {
@@ -130,16 +138,6 @@ impl Editor {
         self.selected_split = split;
     }
 
-    /// Joins every piece into one, which takes the first piece's edits.
-    pub fn clear_splits(&mut self) {
-        let first = self.state.pieces.edits_at(self.state.start).clone();
-        let mut whole = Pieces::default();
-        *whole.edits_at_mut(Ticks::ZERO) = first;
-        self.state.pieces = whole;
-        self.selected_split = None;
-        self.result = None;
-    }
-
     /// Keeps or drops the piece under `at`. Returns whether it is now kept.
     pub fn toggle_piece(&mut self, at: Ticks) -> bool {
         let kept = !self.state.pieces.kept_at(at);
@@ -191,6 +189,23 @@ impl Editor {
             .filter(|crop| !crop.is_full(width, height))
     }
 
+    /// Where the piece under the playhead starts.
+    fn focused_start(&self) -> Ticks {
+        self.pieces()
+            .iter()
+            .rfind(|piece| piece.start <= self.focus)
+            .map_or(self.state.start, |piece| piece.start)
+    }
+
+    /// Whether the crop handles show: the piece is cropped, or cropping was just turned on.
+    pub fn is_cropping(&self) -> bool {
+        self.crop().is_some() || self.cropping == Some(self.focused_start())
+    }
+
+    pub fn set_cropping(&mut self, on: bool) {
+        self.cropping = on.then(|| self.focused_start());
+    }
+
     pub fn crop(&self) -> Option<Crop> {
         self.focused().crop
     }
@@ -224,26 +239,24 @@ impl Editor {
         }
     }
 
-    /// Whether every piece already has the edited piece's settings for `tool`.
-    pub fn matches_everywhere(&self, tool: Tool) -> bool {
+    /// Whether every piece already has the edited piece's `setting`.
+    pub fn matches_everywhere(&self, setting: PieceSetting) -> bool {
         let focused = self.focused();
-        self.pieces().iter().all(|piece| match tool {
-            Tool::Crop => piece.edits.crop == focused.crop,
-            Tool::Speed => piece.edits.speed == focused.speed,
-            Tool::Audio => piece.edits.audio == focused.audio,
-            Tool::Trim => true,
+        self.pieces().iter().all(|piece| match setting {
+            PieceSetting::Crop => piece.edits.crop == focused.crop,
+            PieceSetting::Speed => piece.edits.speed == focused.speed,
+            PieceSetting::Audio => piece.edits.audio == focused.audio,
         })
     }
 
-    /// Gives every piece the edited piece's settings for `tool`.
-    pub fn apply_to_all(&mut self, tool: Tool) {
+    /// Gives every piece the edited piece's `setting`.
+    pub fn apply_to_all(&mut self, setting: PieceSetting) {
         let focused = self.focused().clone();
         for edits in self.state.pieces.all_edits_mut() {
-            match tool {
-                Tool::Crop => edits.crop = focused.crop,
-                Tool::Speed => edits.speed = focused.speed,
-                Tool::Audio => edits.audio = focused.audio.clone(),
-                Tool::Trim => {}
+            match setting {
+                PieceSetting::Crop => edits.crop = focused.crop,
+                PieceSetting::Speed => edits.speed = focused.speed,
+                PieceSetting::Audio => edits.audio = focused.audio.clone(),
             }
         }
         self.result = None;
@@ -285,6 +298,9 @@ impl Editor {
         self.trimmed()
             || self.any_kept(|edits| edits.reencodes_video() || edits.changes_audio())
             || !self.state.tracks.is_none()
+            || self.state.turn != media::Rotation::None
+            || self.state.audio_shift != Ticks::ZERO
+            || self.state.loudness != ::export::LoudnessChange::Keep
     }
 
     /// Goes back to before the last change. Returns whether there was one.

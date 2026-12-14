@@ -68,10 +68,14 @@ const SECTIONS: &[(&str, &[Row])] = &[
             row("Fullscreen", &[Text("F")]),
             row("Leave fullscreen or close a window", &[Text("Esc")]),
             row("File info", &[Text("Tab")]),
+            row(
+                "Save the frame as a picture",
+                &[Text("Ctrl"), Text("Shift"), Text("S")],
+            ),
         ],
     ),
     (
-        "Trim editor",
+        "Editor",
         &[
             row("Open or close the editor", &[Text("E")]),
             row("Set the start at the playhead", &[Text("I")]),
@@ -80,7 +84,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
                 what: "Split at the playhead",
                 keys: Keys::Split,
             },
-            row("Keep or drop the piece at the playhead", &[Text("D")]),
+            row("Delete or restore the piece at the playhead", &[Text("D")]),
             row("Remove the selected split", &[Text("Delete")]),
             row("Undo", &[Text("Ctrl"), Text("Z")]),
             row("Redo", &[Text("Ctrl"), Text("Y")]),

@@ -48,6 +48,8 @@ pub enum Action {
     /// Step back or forward through the editor's changes.
     Undo,
     Redo,
+    /// Save the frame on screen as a picture.
+    Snapshot,
     ShowOpenDialog,
     Open(PathBuf),
     SelectAudio(playback::AudioSelection),

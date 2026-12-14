@@ -1,8 +1,8 @@
 //! What the user has decided about the clip, and stepping back and forth through it.
 
-use ::export::PieceLayout;
+use ::export::{LoudnessChange, PieceLayout};
 use cut::{Crop, Pieces, Ticks};
-use media::{AudioEdits, Speed};
+use media::{AudioEdits, Rotation, Speed};
 
 /// What is done to one piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +45,11 @@ pub(super) struct EditState {
     pub layout: PieceLayout,
     /// Which tracks are removed and whether the rest are mixed into one.
     pub tracks: AudioEdits,
+    /// On top of the video's own turn.
+    pub turn: Rotation,
+    /// Microseconds the audio is moved later (earlier when negative) against the picture.
+    pub audio_shift: Ticks,
+    pub loudness: LoudnessChange,
 }
 
 impl EditState {
@@ -55,6 +60,9 @@ impl EditState {
             pieces: Pieces::default(),
             layout: PieceLayout::Joined,
             tracks: AudioEdits::default(),
+            turn: Rotation::None,
+            audio_shift: Ticks::ZERO,
+            loudness: LoudnessChange::Keep,
         }
     }
 }

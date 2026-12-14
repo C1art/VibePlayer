@@ -67,6 +67,7 @@ impl VibePlayerApp {
             Action::RemoveSplit => self.remove_selected_split(),
             Action::Undo => self.step_history(false),
             Action::Redo => self.step_history(true),
+            Action::Snapshot => self.take_snapshot(),
             Action::Editor(action) => self.apply_editor(action, now),
             other => self.apply_to_player(other, now),
         }
@@ -186,6 +187,7 @@ impl VibePlayerApp {
             | Action::RemoveSplit
             | Action::Undo
             | Action::Redo
+            | Action::Snapshot
             | Action::Editor(_) => {}
         }
     }

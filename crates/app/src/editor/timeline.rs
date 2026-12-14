@@ -4,6 +4,7 @@ use media::Speed;
 
 use super::PieceEdits;
 use super::export::CutView;
+use super::timeline_paint::{paint_dropped, paint_number, paint_ruler, paint_waveform};
 use crate::theme;
 
 /// What the user did on the timeline.
@@ -37,12 +38,12 @@ pub struct Timeline<'a> {
     pub waveform: &'a [f32],
 }
 
-const HEIGHT: f32 = 58.0;
+use super::timeline_paint::RULER;
 
 impl Timeline<'_> {
     pub fn show(&self, ui: &mut egui::Ui) -> TimelineInput {
-        let (rect, background) =
-            ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click_and_drag());
+        let size = vec2(ui.available_width(), ui.available_height().max(48.0));
+        let (rect, background) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let duration = self.duration.0.max(1);
         let x_of = |t: Ticks| {
             rect.left() + rect.width() * (t.0.clamp(0, duration) as f32 / duration as f32)
@@ -53,20 +54,58 @@ impl Timeline<'_> {
         };
         let painter = ui.painter().clone();
         let track = Rect::from_min_max(
-            pos2(rect.left(), rect.top() + 6.0),
+            pos2(rect.left(), rect.top() + RULER),
             pos2(rect.right(), rect.bottom() - 14.0),
         );
+        paint_ruler(&painter, rect, duration, &x_of);
         painter.rect_filled(track, CornerRadius::same(8), theme::PANEL_RAISED);
-        paint_waveform(&painter, track.shrink2(vec2(2.0, 3.0)), self.waveform);
         let span = |from: Ticks, to: Ticks| {
             Rect::from_x_y_ranges(x_of(from.min(to))..=x_of(from.max(to)), track.y_range())
         };
-        for piece in self.pieces {
-            let area = span(piece.start, piece.end);
+        // Each piece a block of its own, a small gap at every split.
+        let several = self.pieces.len() > 1;
+        for (index, piece) in self.pieces.iter().enumerate() {
+            let mut area = span(piece.start, piece.end);
+            if index > 0 {
+                area.min.x += 2.0;
+            }
+            if index + 1 < self.pieces.len() {
+                area.max.x -= 2.0;
+            }
+            if area.width() < 1.0 {
+                continue;
+            }
             if piece.kept {
-                painter.rect_filled(area, 0.0, theme::accent().gamma_multiply(0.30));
+                painter.rect_filled(
+                    area,
+                    CornerRadius::same(6),
+                    theme::accent().gamma_multiply(0.28),
+                );
+                paint_waveform(&painter, area.shrink2(vec2(1.0, 4.0)), self.waveform, &x_of);
             } else {
                 paint_dropped(&painter, area);
+            }
+            if several {
+                paint_number(&painter, area, index + 1);
+            }
+        }
+        // Outside the start and end: dimmed, as it isn't exported.
+        for outside in [
+            span(Ticks::ZERO, self.start),
+            span(self.end, Ticks(duration)),
+        ] {
+            if outside.width() > 0.5 {
+                paint_waveform(
+                    &painter,
+                    outside.shrink2(vec2(0.0, 4.0)),
+                    self.waveform,
+                    &x_of,
+                );
+                painter.rect_filled(
+                    outside,
+                    CornerRadius::same(6),
+                    Color32::from_black_alpha(110),
+                );
             }
         }
         for cut in self.cuts {
@@ -215,27 +254,11 @@ impl Timeline<'_> {
     }
 }
 
-/// A dropped piece: darkened and struck through with diagonal lines.
-fn paint_dropped(painter: &egui::Painter, area: Rect) {
-    painter.rect_filled(area, 0.0, Color32::from_black_alpha(120));
-    let clipped = painter.with_clip_rect(area);
-    let stroke = Stroke::new(1.0, Color32::from_white_alpha(22));
-    let step = 9.0;
-    let mut x = area.left() - area.height();
-    while x < area.right() {
-        clipped.line_segment(
-            [pos2(x, area.bottom()), pos2(x + area.height(), area.top())],
-            stroke,
-        );
-        x += step;
-    }
-}
-
 /// A round switch at the top of a piece, a tick when kept and a cross when dropped. Returns
 /// whether it was clicked. Too narrow a piece has none; the shortcut still works.
 fn piece_switch(ui: &mut egui::Ui, piece: Rect, kept: bool) -> bool {
     let radius = 8.0;
-    let center = pos2(piece.center().x, piece.top() + radius + 3.0);
+    let center = pos2(piece.right() - radius - 4.0, piece.top() + radius + 4.0);
     let rect = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
     if piece.width() < 2.0 * radius + 8.0 {
         return false;
@@ -248,9 +271,9 @@ fn piece_switch(ui: &mut egui::Ui, piece: Rect, kept: bool) -> bool {
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if kept {
-            "Kept: click to drop this piece (D)"
+            "In the export: click to leave this piece out (D)"
         } else {
-            "Dropped: click to keep this piece (D)"
+            "Left out: click to bring this piece back (D)"
         });
     let painter = ui.painter();
     let (fill, mark) = match (kept, response.hovered()) {
@@ -341,36 +364,6 @@ fn split_grip(
     };
     ui.painter().rect_filled(bar, CornerRadius::same(2), color);
     response
-}
-
-/// One mirrored bar per pixel column, scaled to the loudest moment. The square root keeps
-/// quiet passages visible next to loud ones.
-fn paint_waveform(painter: &egui::Painter, area: Rect, peaks: &[f32]) {
-    let loudest = peaks.iter().copied().fold(0.0f32, f32::max);
-    if peaks.is_empty() || loudest <= 0.0 {
-        return;
-    }
-    let columns = area.width().max(1.0) as usize;
-    let half = area.height() / 2.0;
-    // Solid quads in one mesh: hairlines at fractional positions shimmer into a moiré.
-    let mut mesh = egui::Mesh::default();
-    for column in 0..columns {
-        let from = column * peaks.len() / columns;
-        let to = ((column + 1) * peaks.len() / columns)
-            .max(from + 1)
-            .min(peaks.len());
-        let peak = peaks[from..to].iter().copied().fold(0.0f32, f32::max);
-        let height = ((peak / loudest).sqrt() * half).max(0.5);
-        let x = area.left() + column as f32;
-        mesh.add_colored_rect(
-            Rect::from_min_max(
-                pos2(x, area.center().y - height),
-                pos2(x + 1.0, area.center().y + height),
-            ),
-            Color32::from_white_alpha(56),
-        );
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 fn handle(ui: &mut egui::Ui, track: Rect, x: f32, name: &str) -> egui::Response {

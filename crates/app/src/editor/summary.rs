@@ -1,15 +1,17 @@
-//! The editor's status line: what the export will do, in one sentence.
+//! What the export will do, said plainly: whether the video and audio are copied or
+//! re-encoded and why, and where the cuts land.
 
-use ::export::PieceLayout;
 use cut::Ticks;
 use eframe::egui;
+use library::OutputChoice;
+use media::Speed;
 
 use super::Editor;
 use super::export::{CutView, PlanError, Plans};
 use super::panel::{clock, seconds};
 use crate::theme;
 
-/// What the plan means for the user, in one line and a color.
+/// One sentence and its color.
 pub(super) struct Status {
     pub text: String,
     pub color: egui::Color32,
@@ -24,48 +26,152 @@ impl Status {
     }
 }
 
-pub(super) fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
-    let mut status = match plans {
-        None if editor.is_audio_only() => {
-            Status::new("Reading the audio around the cuts…", theme::TEXT_DIM)
-        }
+pub(super) struct Summary {
+    /// `None` when the export has no video.
+    pub video: Option<Status>,
+    /// `None` when the export has no audio.
+    pub audio: Option<Status>,
+    pub cuts: Status,
+    /// A word for the whole export, and its color.
+    pub badge: (&'static str, egui::Color32),
+}
+
+pub(super) fn summary(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Summary {
+    let video = video(editor);
+    let audio = audio(editor);
+    let video_reencoded = editor.reencodes_any_video();
+    let audio_reencoded = audio
+        .as_ref()
+        .is_some_and(|line| line.color == theme::smart());
+    let badge = if video_reencoded || (video.is_none() && audio_reencoded) {
+        ("Re-encode", theme::smart())
+    } else if cuts.iter().any(|cut| cut.reencoded_until.is_some()) {
+        ("Smart cut", theme::smart())
+    } else {
+        ("Lossless", theme::SUCCESS)
+    };
+    Summary {
+        video,
+        audio,
+        cuts: status(editor, plans, cuts),
+        badge,
+    }
+}
+
+/// Copied, tagged with the turn, or re-encoded and why.
+fn video(editor: &Editor) -> Option<Status> {
+    let choice = editor.output_choice();
+    if editor.is_audio_only() || choice == OutputChoice::AudioOnly {
+        return None;
+    }
+    if choice == OutputChoice::Gif {
+        return Some(Status::new(
+            format!(
+                "Made into a GIF at {} fps, up to {} px, without sound.",
+                editor.choices.gif_frame_rate, editor.choices.gif_size
+            ),
+            theme::smart(),
+        ));
+    }
+    let mut reasons = Vec::new();
+    if editor.any_kept(|edits| edits.crop.is_some()) {
+        reasons.push("crop");
+    }
+    if editor.any_kept(|edits| edits.speed != Speed::NORMAL) {
+        reasons.push("speed");
+    }
+    if editor.output_options().size != ::export::SizeLimit::Original {
+        reasons.push("size");
+    }
+    if reasons.is_empty() {
+        let text = if editor.turn() == media::Rotation::None {
+            "Video is copied: no quality loss."
+        } else {
+            "Video is copied and tagged to play turned: no quality loss."
+        };
+        return Some(Status::new(text, theme::SUCCESS));
+    }
+    Some(Status::new(
+        format!("Video is re-encoded for the {}.", listed(&reasons)),
+        theme::smart(),
+    ))
+}
+
+/// Copied, removed, or re-encoded and why.
+fn audio(editor: &Editor) -> Option<Status> {
+    if editor.output_choice() == OutputChoice::Gif || editor.audio_streams().is_empty() {
+        return None;
+    }
+    if editor.kept_tracks().is_empty() {
+        return Some(Status::new("Audio is left out.", theme::keyframe()));
+    }
+    let mut reasons = Vec::new();
+    if editor.any_kept(|edits| edits.speed != Speed::NORMAL) {
+        reasons.push("speed");
+    }
+    if editor.any_kept(super::PieceEdits::changes_audio) {
+        reasons.push("volume");
+    }
+    if editor.merges_tracks() {
+        reasons.push("mix");
+    }
+    if editor.normalizes() {
+        reasons.push("loudness");
+    }
+    if editor.output_options().audio_shift != Ticks::ZERO {
+        reasons.push("delay");
+    }
+    if editor.joins_stretches() {
+        reasons.push("joins between pieces");
+    }
+    if reasons.is_empty() && editor.rewrites_losslessly() {
+        // A FLAC file's length lives in a header that copying can't fix.
+        return Some(Status::new(
+            "Audio is rewritten losslessly.",
+            theme::SUCCESS,
+        ));
+    }
+    if reasons.is_empty() {
+        return Some(Status::new(
+            "Audio is copied: no quality loss.",
+            theme::SUCCESS,
+        ));
+    }
+    Some(Status::new(
+        format!("Audio is re-encoded for the {}.", listed(&reasons)),
+        theme::smart(),
+    ))
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Where the cuts land.
+fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
+    let on_audio = editor.cuts_on_audio();
+    match plans {
+        None if on_audio => Status::new("Reading the audio around the cuts…", theme::TEXT_DIM),
         None => Status::new("Finding the keyframes around the cuts…", theme::TEXT_DIM),
         Some(Err(PlanError::NothingKept)) => Status::new(
             "Every piece is dropped: keep at least one to export.",
             theme::DANGER,
         ),
         Some(Err(error)) => Status::new(format!("Can't cut here: {error}."), theme::DANGER),
-        Some(Ok(_)) if editor.reencodes() => reencode(editor),
+        Some(Ok(_)) if editor.reencodes_any_video() => {
+            Status::new("Every cut lands exactly where you put it.", theme::SUCCESS)
+        }
         Some(Ok(_)) => match cuts {
-            [cut] if editor.is_audio_only() => audio_cut(cut),
+            [cut] if on_audio => audio_cut(cut),
             [cut] => video_cut(cut),
-            _ => pieces(editor, cuts),
+            _ => pieces(cuts, on_audio),
         },
-    };
-    let joined = cuts.len() > 1 && editor.piece_layout() == PieceLayout::Joined;
-    if joined && plans.is_some_and(Result::is_ok) && !editor.reencodes() {
-        status
-            .text
-            .push_str(" Audio is re-encoded to join the pieces.");
     }
-    status
-}
-
-/// Why the whole video (or, without one, the audio) is re-encoded.
-fn reencode(editor: &Editor) -> Status {
-    let cropped = editor.any_kept(|edits| edits.crop.is_some());
-    let sped = editor.any_kept(|edits| edits.speed != media::Speed::NORMAL);
-    let reason = match (cropped, sped) {
-        (true, true) => "crop and speed change",
-        (true, false) => "crop",
-        (false, _) => "speed change",
-    };
-    let text = if editor.is_audio_only() {
-        format!("Re-encodes the audio for the {reason}.")
-    } else {
-        format!("Re-encodes the video for the {reason}; every cut is exact.")
-    };
-    Status::new(text, theme::smart())
 }
 
 /// A file without video starts on a whole audio frame.
@@ -132,15 +238,12 @@ fn video_cut(cut: &CutView) -> Status {
             theme::keyframe(),
         )
     } else {
-        Status::new(
-            "Starts exactly on a keyframe. Video is copied untouched.",
-            theme::SUCCESS,
-        )
+        Status::new("Starts exactly on a keyframe.", theme::SUCCESS)
     }
 }
 
 /// Several kept stretches, each starting on its own keyframe or smart-cut head.
-fn pieces(editor: &Editor, cuts: &[CutView]) -> Status {
+fn pieces(cuts: &[CutView], on_audio: bool) -> Status {
     let count = cuts.len();
     let frames: u32 = cuts.iter().map(|cut| cut.reencoded_frames).sum();
     if frames > 0 {
@@ -153,18 +256,18 @@ fn pieces(editor: &Editor, cuts: &[CutView]) -> Status {
         );
     }
     let moved = cuts.iter().filter(|cut| cut.start != cut.requested).count();
-    let unit = if editor.is_audio_only() {
+    let unit = if on_audio {
         "an audio frame"
     } else {
         "a keyframe"
     };
     match moved {
-        0 if editor.is_audio_only() => Status::new(
+        0 if on_audio => Status::new(
             format!("{count} pieces, each starting exactly at its cut."),
             theme::SUCCESS,
         ),
         0 => Status::new(
-            format!("{count} pieces, each starting on a keyframe. Video is copied untouched."),
+            format!("{count} pieces, each starting on a keyframe."),
             theme::SUCCESS,
         ),
         _ => Status::new(
