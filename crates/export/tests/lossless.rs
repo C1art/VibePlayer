@@ -319,6 +319,108 @@ fn tone_power(samples: &[f32], frequency: f64) -> f64 {
     previous * previous + before * before - coefficient * previous * before
 }
 
+/// A plan cutting `source`'s audio between two times, for files without video.
+fn audio_plan(source: &Path, start_seconds: f64, end_seconds: f64) -> cut::CutPlan {
+    let mut demuxer = Demuxer::open(source).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Audio).unwrap();
+    let timebase = demuxer.timebase(stream).unwrap();
+    let origin = demuxer.info().start_time;
+    let at = |seconds: f64| {
+        (Ticks::from_display_seconds(seconds, cut::Timebase::MICROS) + origin)
+            .rescale(cut::Timebase::MICROS, timebase)
+    };
+    let request = TrimRequest {
+        stream,
+        timebase,
+        start: at(start_seconds),
+        end: at(end_seconds),
+    };
+    let keyframe = demuxer
+        .keyframe_at_or_before(stream, request.start)
+        .unwrap();
+    request.plan(keyframe).unwrap()
+}
+
+#[test]
+#[ignore]
+fn audio_files_are_cut_with_their_cover_and_tags() {
+    let source = fixture("song.mp3");
+    let out = output("song.mp3");
+    let plan = audio_plan(&source, 1.0, 3.0);
+    let result = export(&source, &out, plan, AudioEdits::default()).unwrap();
+    assert!(!result.reencoded_audio);
+    assert!(
+        (1.9..2.1).contains(&(result.duration.0 as f64 / 1e6)),
+        "{:?}",
+        result.duration
+    );
+    let info = media::probe(&out).unwrap();
+    let title = info
+        .metadata
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("title"));
+    assert_eq!(title.map(|(_, v)| v.as_str()), Some("Test Song"));
+    assert!(media::cover_art(&out, 64).unwrap().is_some());
+    let source_frames = payloads(&source, StreamIndex(0));
+    let copied = payloads(&out, StreamIndex(0));
+    assert!(copied.len() > 70);
+    assert!(copied.iter().all(|frame| source_frames.contains(frame)));
+}
+
+#[test]
+#[ignore]
+fn flac_cuts_are_rewritten_bit_for_bit_with_the_right_length() {
+    let source = fixture("deep.flac");
+    let out = output("deep.flac");
+    let result = export(
+        &source,
+        &out,
+        audio_plan(&source, 1.0, 2.0),
+        AudioEdits::default(),
+    )
+    .unwrap();
+    // A stream copy would keep the source's three-second length in the FLAC header.
+    assert!(
+        (0.95..1.05).contains(&(result.duration.0 as f64 / 1e6)),
+        "{:?}",
+        result.duration
+    );
+    let info = media::probe(&out).unwrap();
+    let (_, audio) = info
+        .streams_of(StreamKind::Audio)
+        .find_map(|s| match &s.details {
+            media::StreamDetails::Audio(audio) => Some((s, audio.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(audio.sample_format.as_deref(), Some("s32"));
+    let source_samples = decoded_audio(&source, StreamIndex(0));
+    let cut_samples = decoded_audio(&out, StreamIndex(0));
+    let start = source_samples
+        .windows(64)
+        .position(|w| w == &cut_samples[..64])
+        .expect("the cut's samples come from the source");
+    assert_eq!(
+        &source_samples[start..start + cut_samples.len()],
+        &cut_samples[..]
+    );
+}
+
+#[test]
+#[ignore]
+fn a_wav_without_a_named_layout_can_have_its_volume_changed() {
+    let source = fixture("tone.wav");
+    let out = output("tone.wav");
+    let changes = every_track(&source, gain(30));
+    let result = export(&source, &out, audio_plan(&source, 0.5, 2.5), changes).unwrap();
+    assert!(result.reencoded_audio);
+    assert!(
+        (1.9..2.1).contains(&(result.duration.0 as f64 / 1e6)),
+        "{:?}",
+        result.duration
+    );
+}
+
 #[test]
 #[ignore]
 fn reencoded_audio_is_cut_to_the_sample() {

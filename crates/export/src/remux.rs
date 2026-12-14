@@ -95,7 +95,9 @@ pub(crate) fn remux(
                 slot,
                 input_timebase,
             })
-        } else if stream.kind == StreamKind::Audio && edit.reencodes() {
+        } else if stream.kind == StreamKind::Audio
+            && (edit.reencodes() || rewritten_losslessly(&info, stream))
+        {
             reencoded_audio = true;
             let params = demuxer.stream_params(stream.index)?;
             let bit_rate = stream.bit_rate.unwrap_or(DEFAULT_AUDIO_BIT_RATE);
@@ -380,6 +382,14 @@ pub(crate) fn restamp(
 
 fn is_attached_picture(stream: &StreamInfo) -> bool {
     matches!(&stream.details, StreamDetails::Video(video) if video.attached_picture)
+}
+
+/// A raw FLAC file keeps its total length in a header a stream copy can't update, so its
+/// audio is decoded and encoded again: FLAC is lossless, so the samples come out the same.
+pub fn rewritten_losslessly(info: &media::MediaInfo, stream: &StreamInfo) -> bool {
+    stream.kind == StreamKind::Audio
+        && stream.codec == "flac"
+        && info.format.split(',').any(|format| format == "flac")
 }
 
 /// Whether audio at `pts` is close enough to the cut to be decoded; samples are then trimmed

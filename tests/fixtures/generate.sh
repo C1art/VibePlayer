@@ -81,6 +81,12 @@ ff -f lavfi -i "$tone:duration=5" -i album.png -map 0 -map 1 -c:a libmp3lame -b:
   -metadata title="Test Song" -metadata artist="Some Artist" -metadata album="Some Album" song.mp3
 rm album.png
 
+# Lossless audio: a 24-bit FLAC (cut by rewriting it), and a WAV whose two channels have no
+# named layout, as many WAV files don't.
+ff -f lavfi -i "aevalsrc=0.3*sin(2*PI*440*t)+0.05*random(0):s=48000:d=3" -c:a flac \
+  -sample_fmt s32 -bits_per_raw_sample 24 deep.flac
+ff -f lavfi -i "sine=frequency=440:sample_rate=16000:duration=3" -ac 2 tone.wav
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 
