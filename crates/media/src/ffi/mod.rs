@@ -12,6 +12,7 @@ mod output;
 mod packet;
 mod params;
 mod subtitle;
+mod video_encode;
 
 use std::ffi::{CStr, CString, c_char, c_int};
 
@@ -30,6 +31,7 @@ pub use output::{ChapterSpec, OutputContext};
 pub use packet::Packet;
 pub use params::StreamParams;
 pub use subtitle::RawSubtitleRect;
+pub use video_encode::VideoEncoderSpec;
 
 /// Lowers FFmpeg's own logging (errors only in debug builds, nothing in release); problems
 /// are reported through our own types.

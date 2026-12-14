@@ -60,7 +60,7 @@ pub struct CodecContext {
 unsafe impl Send for CodecContext {}
 
 impl CodecContext {
-    fn allocate(codec: *const sys::AVCodec) -> Result<CodecContext, MediaError> {
+    pub(super) fn allocate(codec: *const sys::AVCodec) -> Result<CodecContext, MediaError> {
         // SAFETY: `codec` is a valid codec or null; null allocates a generic context.
         let raw = unsafe { sys::avcodec_alloc_context3(codec) };
         NonNull::new(raw)

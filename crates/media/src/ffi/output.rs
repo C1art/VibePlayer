@@ -135,6 +135,8 @@ impl OutputContext {
                 "avcodec_parameters_from_context",
             )?;
             (*stream).time_base = (*encoder.as_ptr()).time_base;
+            (*stream).avg_frame_rate = (*encoder.as_ptr()).framerate;
+            (*stream).sample_aspect_ratio = (*encoder.as_ptr()).sample_aspect_ratio;
             (*stream).disposition = (*source_stream).disposition;
             dict::copy(&mut (*stream).metadata, (*source_stream).metadata);
             Ok(StreamIndex(usize::try_from((*stream).index).unwrap_or(0)))
