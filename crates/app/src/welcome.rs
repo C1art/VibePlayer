@@ -103,7 +103,12 @@ fn recent_row(
     }
     let frame =
         egui::Rect::from_min_size(rect.left_top() + vec2(6.0, (ROW.y - STILL.y) / 2.0), STILL);
-    paint_still(ui, frame, still);
+    let mark = if is_audio_file(&recent.path) {
+        Icon::Music
+    } else {
+        Icon::Play
+    };
+    paint_still(ui, frame, still, mark);
     let text_left = frame.right() + 12.0;
     let painter = ui.painter_at(rect.with_min_x(text_left).shrink2(vec2(0.0, 2.0)));
     painter.text(
@@ -141,13 +146,20 @@ fn text_link(ui: &mut egui::Ui, text: &str) -> egui::Response {
     response
 }
 
-/// The file's still, letterboxed in `frame`, or a play mark while there is none.
-fn paint_still(ui: &egui::Ui, frame: egui::Rect, still: Option<&TextureHandle>) {
+/// Audio files the installer offers VibePlayer for; they get a music note without art.
+fn is_audio_file(path: &Path) -> bool {
+    const AUDIO: [&str; 8] = ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma"];
+    path.extension()
+        .is_some_and(|extension| AUDIO.iter().any(|a| extension.eq_ignore_ascii_case(a)))
+}
+
+/// The file's still, letterboxed in `frame`, or `mark` while there is none.
+fn paint_still(ui: &egui::Ui, frame: egui::Rect, still: Option<&TextureHandle>, mark: Icon) {
     let painter = ui.painter();
     painter.rect_filled(frame, 6.0, theme::PANEL_RAISED);
     let Some(still) = still else {
         let icon = egui::Rect::from_center_size(frame.center(), vec2(16.0, 16.0));
-        icons::paint(painter, icon, Icon::Play, theme::accent_soft());
+        icons::paint(painter, icon, mark, theme::accent_soft());
         return;
     };
     let [width, height] = still.size();
