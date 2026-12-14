@@ -46,6 +46,28 @@ impl Pieces {
         self.dropped.retain(|&split| split != at);
     }
 
+    /// Moves the split at `from` towards `to`, staying between its neighbours; the piece after
+    /// it stays kept or dropped. Returns where it landed.
+    pub fn move_split(&mut self, from: Ticks, to: Ticks) -> Ticks {
+        let Ok(index) = self.splits.binary_search(&from) else {
+            return from;
+        };
+        let mut to = to;
+        if let Some(previous) = index.checked_sub(1).map(|i| self.splits[i]) {
+            to = to.max(previous + Ticks(1));
+        }
+        if let Some(&next) = self.splits.get(index + 1) {
+            to = to.min(next - Ticks(1));
+        }
+        self.splits[index] = to;
+        for dropped in &mut self.dropped {
+            if *dropped == from {
+                *dropped = to;
+            }
+        }
+        to
+    }
+
     /// The split nearest to `at` within `reach`, if any.
     pub fn split_near(&self, at: Ticks, reach: Ticks) -> Option<Ticks> {
         self.splits
@@ -161,6 +183,17 @@ mod tests {
         pieces.split_at(t(6));
         pieces.set_kept(t(4), false);
         assert_eq!(pieces.kept(t(0), t(10)), vec![(t(0), t(3)), (t(6), t(10))]);
+    }
+
+    #[test]
+    fn a_moved_split_keeps_its_piece_dropped_and_stops_at_its_neighbours() {
+        let mut pieces = Pieces::default();
+        pieces.split_at(t(3));
+        pieces.split_at(t(6));
+        pieces.set_kept(t(7), false);
+        assert_eq!(pieces.move_split(t(6), t(2)), t(3) + Ticks(1));
+        assert!(!pieces.kept_at(t(5)));
+        assert!(pieces.kept_at(t(1)));
     }
 
     #[test]
