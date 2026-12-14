@@ -163,7 +163,11 @@ impl Player {
         let past_end = self
             .duration()
             .is_some_and(|d| self.position() > d + Ticks(1_000_000));
-        if video_done && (audio_done || past_end) {
+        // With no picture and no sound device (an audio file on a PC with no output), nothing
+        // paces the file: it still takes its length, by the system clock.
+        let unpaced = !self.has_video() && !self.has_audio();
+        let clock_done = self.duration().is_none_or(|d| self.position() >= d);
+        if video_done && (audio_done || past_end) && (!unpaced || clock_done) {
             self.ended = true;
             self.pause();
             let end = self.duration().unwrap_or(self.position());
