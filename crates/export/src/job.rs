@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crossbeam::channel::{self, Receiver};
-use cut::{CutPlan, Ticks};
+use cut::{Crop, CutPlan, Ticks, VideoQuality};
 
-use media::AudioEdits;
+use media::{AudioEdits, Speed};
 
 use crate::ExportError;
 use crate::naming::{numbered, temp_path};
@@ -24,6 +24,33 @@ pub struct ExportRequest {
     pub layout: PieceLayout,
     /// Audio tracks without an edit are copied.
     pub audio: AudioEdits,
+    pub video: VideoEdits,
+}
+
+/// Changes that re-encode the whole video. Without any, its packets are copied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoEdits {
+    /// Of the upright picture.
+    pub crop: Option<Crop>,
+    /// Applies to audio and subtitles too.
+    pub speed: Speed,
+    pub quality: VideoQuality,
+}
+
+impl Default for VideoEdits {
+    fn default() -> VideoEdits {
+        VideoEdits {
+            crop: None,
+            speed: Speed::NORMAL,
+            quality: VideoQuality::default(),
+        }
+    }
+}
+
+impl VideoEdits {
+    pub fn reencodes(&self) -> bool {
+        self.crop.is_some() || self.speed != Speed::NORMAL
+    }
 }
 
 /// How kept pieces come out.
@@ -55,6 +82,8 @@ pub struct ExportResult {
     pub reencoded_audio: bool,
     /// Video frames re-encoded at the start by a smart cut.
     pub reencoded_frames: usize,
+    /// The encoder that re-encoded the whole video (e.g. `h264_nvenc`), if it was.
+    pub video_encoder: Option<&'static str>,
     /// Of everything written, in microseconds.
     pub duration: Ticks,
 }
@@ -151,6 +180,7 @@ pub fn run(
         outputs: Vec::new(),
         reencoded_audio: false,
         reencoded_frames: 0,
+        video_encoder: None,
         duration: Ticks::ZERO,
     };
     for (number, (piece, output)) in request.pieces.iter().zip(&outputs).enumerate() {
@@ -175,6 +205,7 @@ pub fn run(
         result.outputs.extend(written.outputs);
         result.reencoded_audio |= written.reencoded_audio;
         result.reencoded_frames += written.reencoded_frames;
+        result.video_encoder = result.video_encoder.or(written.video_encoder);
         result.duration = result.duration + written.duration;
     }
     Ok(result)
@@ -209,6 +240,7 @@ fn write(
         &temp,
         pieces,
         &request.audio,
+        &request.video,
         cancel,
         progress,
     )
@@ -225,6 +257,7 @@ fn write(
             outputs: vec![output.to_path_buf()],
             reencoded_audio: remuxed.reencoded_audio,
             reencoded_frames: remuxed.reencoded_frames,
+            video_encoder: remuxed.video_encoder,
             duration,
         })
     });

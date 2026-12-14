@@ -76,6 +76,7 @@ impl Reencode {
     pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
         let effects = AudioEffects {
             trim: Some(piece.range()),
+            speed: piece.speed,
             ..self.effects
         };
         let params = demuxer.stream_params(self.input)?;
@@ -102,7 +103,10 @@ impl Reencode {
                     continue;
                 };
                 let samples = frame.sample_count() as i64;
-                let frame_end = pts + Ticks(samples).rescale(rate_timebase, Timebase::MICROS);
+                let frame_end = pts
+                    + piece
+                        .speed
+                        .wall_to_media(Ticks(samples).rescale(rate_timebase, Timebase::MICROS));
                 if frame_end <= start || pts >= end {
                     continue;
                 }

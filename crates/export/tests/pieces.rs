@@ -65,6 +65,7 @@ fn export(source: &Path, out: &Path, pieces: Vec<CutPlan>, layout: PieceLayout) 
         pieces,
         layout,
         audio: AudioEdits::default(),
+        video: export::VideoEdits::default(),
     };
     export::run(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }

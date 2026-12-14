@@ -360,6 +360,7 @@ impl Editor {
             output,
             pieces: vec![plan],
             layout: export::PieceLayout::Joined,
+            video: export::VideoEdits::default(),
             audio: self.audio.clone(),
         }));
     }

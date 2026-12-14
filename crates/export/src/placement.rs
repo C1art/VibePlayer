@@ -1,5 +1,5 @@
 use cut::{CutPlan, StreamIndex, Ticks, Timebase};
-use media::Packet;
+use media::{Packet, Speed};
 
 /// A kept piece and where it begins in the output.
 #[derive(Clone, Copy, Debug)]
@@ -7,13 +7,26 @@ pub(crate) struct Placement<'a> {
     pub plan: &'a CutPlan,
     /// In microseconds.
     pub offset: Ticks,
+    /// How fast the piece plays in the output.
+    pub speed: Speed,
 }
 
 impl Placement<'_> {
     /// A source timestamp stamped in `input`, moved onto the output timeline in `output`.
     pub fn place(&self, ticks: Ticks, input: Timebase, output: Timebase) -> Ticks {
-        self.plan.rebase(ticks, input).rescale(input, output)
-            + self.offset.rescale(Timebase::MICROS, output)
+        let rebased = self.plan.rebase(ticks, input);
+        if self.speed == Speed::NORMAL {
+            return rebased.rescale(input, output) + self.offset.rescale(Timebase::MICROS, output);
+        }
+        let wall = self
+            .speed
+            .media_to_wall(rebased.rescale(input, Timebase::MICROS));
+        (wall + self.offset).rescale(Timebase::MICROS, output)
+    }
+
+    /// How long a stretch of the source lasts in the output.
+    pub fn wall(&self, duration: Ticks) -> Ticks {
+        self.speed.media_to_wall(duration)
     }
 
     pub fn restamp(
@@ -26,7 +39,7 @@ impl Placement<'_> {
         let pts = packet.pts().map(|pts| self.place(pts, input, output));
         let dts = packet.dts().map(|dts| self.place(dts, input, output));
         packet.set_timestamps(pts, dts);
-        let duration = packet.duration().rescale(input, output);
+        let duration = self.wall(packet.duration()).rescale(input, output);
         packet.set_duration(duration);
         packet.set_stream_index(index);
         packet.clear_position();
@@ -40,7 +53,7 @@ impl Placement<'_> {
     /// Where a sample at `pts` (absolute microseconds) lands, counted in samples of `rate`.
     pub fn sample_at(&self, pts: Ticks, rate: i64) -> i64 {
         let samples = Timebase::new(1, rate).unwrap_or(Timebase::MICROS);
-        ((pts - self.range().0).max(Ticks::ZERO) + self.offset)
+        (self.wall((pts - self.range().0).max(Ticks::ZERO)) + self.offset)
             .rescale(Timebase::MICROS, samples)
             .0
     }

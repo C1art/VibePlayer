@@ -161,6 +161,7 @@ fn export_whatever_we_can(path: &Path, out_dir: &Path) {
         output: output.clone(),
         pieces: vec![plan],
         layout: export::PieceLayout::Joined,
+        video: export::VideoEdits::default(),
         audio: media::AudioEdits::default(),
     };
     let _ = export::run(&request, &AtomicBool::new(false), &|_| {});

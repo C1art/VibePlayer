@@ -2,9 +2,9 @@
 //! the piece lands.
 
 use cut::{CutPlan, Ticks, Timebase};
-use media::Chapter;
+use media::{Chapter, Speed};
 
-pub(crate) fn chapters(chapters: &[Chapter], pieces: &[CutPlan]) -> Vec<Chapter> {
+pub(crate) fn chapters(chapters: &[Chapter], pieces: &[CutPlan], speed: Speed) -> Vec<Chapter> {
     let mut joined: Vec<Chapter> = Vec::new();
     let mut offset = Ticks::ZERO;
     for plan in pieces {
@@ -16,8 +16,8 @@ pub(crate) fn chapters(chapters: &[Chapter], pieces: &[CutPlan]) -> Vec<Chapter>
             let shift = offset.rescale(Timebase::MICROS, chapter.timebase);
             let placed = Chapter {
                 timebase: chapter.timebase,
-                start: chapter.start.max(start) - start + shift,
-                end: chapter.end.min(end) - start + shift,
+                start: speed.media_to_wall(chapter.start.max(start) - start) + shift,
+                end: speed.media_to_wall(chapter.end.min(end) - start) + shift,
                 metadata: chapter.metadata.clone(),
             };
             // A chapter running across a join stays one chapter.
@@ -28,7 +28,8 @@ pub(crate) fn chapters(chapters: &[Chapter], pieces: &[CutPlan]) -> Vec<Chapter>
                 _ => joined.push(placed),
             }
         }
-        offset = offset + plan.duration().rescale(plan.timebase, Timebase::MICROS);
+        offset =
+            offset + speed.media_to_wall(plan.duration().rescale(plan.timebase, Timebase::MICROS));
     }
     joined
 }
@@ -66,7 +67,7 @@ mod tests {
             piece(3_500, 5_000),
             piece(8_000, 9_000),
         ];
-        let placed: Vec<(i64, i64, String)> = chapters(&source, &pieces)
+        let placed: Vec<(i64, i64, String)> = chapters(&source, &pieces, Speed::NORMAL)
             .into_iter()
             .map(|c| (c.start.0, c.end.0, c.metadata[0].1.clone()))
             .collect();

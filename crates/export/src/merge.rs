@@ -30,6 +30,8 @@ pub(crate) struct MergedAudio {
     encoder: AudioEncoder,
     sample_rate: i64,
     next_sample: Option<i64>,
+    /// The current piece's; the mixer lines tracks up by media time.
+    speed: Speed,
 }
 
 impl MergedAudio {
@@ -113,6 +115,7 @@ impl MergedAudio {
             decoders: Vec::new(),
             encoder,
             next_sample: None,
+            speed: Speed::NORMAL,
         })
     }
 
@@ -123,9 +126,11 @@ impl MergedAudio {
     /// Starts a new piece: each track decoded afresh, trimmed to it, into an empty mix.
     pub fn begin(&mut self, demuxer: &Demuxer, piece: &Placement) -> Result<(), ExportError> {
         self.decoders.clear();
+        self.speed = piece.speed;
         for (stream, effects) in self.inputs.iter().zip(&self.effects) {
             let effects = AudioEffects {
                 trim: Some(piece.range()),
+                speed: piece.speed,
                 ..*effects
             };
             let params = demuxer.stream_params(*stream)?;
@@ -177,7 +182,7 @@ impl MergedAudio {
             let accepted = decoder.send(packet)?;
             while let Some(frame) = decoder.receive()? {
                 if let Some(pts) = frame.pts {
-                    self.mixer.push(slot, pts, frame.samples(), Speed::NORMAL);
+                    self.mixer.push(slot, pts, frame.samples(), self.speed);
                 }
             }
             if accepted {

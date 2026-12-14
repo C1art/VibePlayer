@@ -207,6 +207,7 @@ fn export_speed() {
                 output: output.clone(),
                 pieces: vec![plan],
                 layout: export::PieceLayout::Joined,
+                video: export::VideoEdits::default(),
                 audio: audio.clone(),
             };
             match export::run(&request, &AtomicBool::new(false), &|_| {}) {

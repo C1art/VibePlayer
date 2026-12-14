@@ -229,8 +229,10 @@ impl<'a> Writer<'a> {
             cancel,
         } = self;
         for output in outputs.iter_mut().flatten() {
-            if let Output::Encode(reencode) = output {
-                reencode.begin(demuxer, piece)?;
+            match output {
+                Output::Encode(reencode) => reencode.begin(demuxer, piece)?,
+                Output::Transcode(transcode) => transcode.begin(demuxer)?,
+                _ => {}
             }
         }
         if let Some(mix) = merged.as_mut() {
@@ -239,9 +241,12 @@ impl<'a> Writer<'a> {
         if let Some(track) = primary.as_mut() {
             track.begin(piece, followed);
         }
+        // A re-encoded video needs no smart-cut head: it is all re-encoded.
         let mut head = match plan.reencode {
-            Some(reencoded) => Some(SmartHead::new(demuxer, plan, reencoded.until)?),
-            None => None,
+            Some(reencoded) if primary.is_some() => {
+                Some(SmartHead::new(demuxer, plan, reencoded.until)?)
+            }
+            _ => None,
         };
         lead_in::write_cues_on_screen(source, piece, subtitles, muxer)?;
         let decode_from = plan.reencode.map_or(plan.start, |head| head.decode_from);
@@ -341,6 +346,19 @@ impl<'a> Writer<'a> {
                         reencode.feed(Some(&packet), piece, muxer)?;
                     }
                 }
+                Output::Transcode(transcode) => {
+                    let timebase = transcode.input_timebase;
+                    let Some(pts) = packet.pts() else {
+                        continue;
+                    };
+                    if plan.is_past_end(packet.dts().unwrap_or(pts), timebase) {
+                        finished[input_index.0] = true;
+                    }
+                    if let Some(fraction) = fraction_done(plan, pts) {
+                        progress(fraction);
+                    }
+                    transcode.feed(Some(&packet), piece, muxer)?;
+                }
                 Output::Merged {
                     slot,
                     input_timebase,
@@ -374,8 +392,10 @@ impl<'a> Writer<'a> {
             track.end_piece(muxer)?;
         }
         for output in outputs.iter_mut().flatten() {
-            if let Output::Encode(reencode) = output {
-                reencode.end_piece(piece, muxer)?;
+            match output {
+                Output::Encode(reencode) => reencode.end_piece(piece, muxer)?,
+                Output::Transcode(transcode) => transcode.end_piece(piece, muxer)?,
+                _ => {}
             }
         }
         if let Some(mix) = merged.as_mut() {
@@ -387,8 +407,10 @@ impl<'a> Writer<'a> {
     /// Drains the encoders and hands back the muxer to finish the file.
     pub fn finish(mut self) -> Result<Muxer, ExportError> {
         for output in self.outputs.iter_mut().flatten() {
-            if let Output::Encode(reencode) = output {
-                reencode.finish(&mut self.muxer)?;
+            match output {
+                Output::Encode(reencode) => reencode.finish(&mut self.muxer)?,
+                Output::Transcode(transcode) => transcode.finish(&mut self.muxer)?,
+                _ => {}
             }
         }
         if let Some(mix) = &mut self.merged {
