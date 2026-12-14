@@ -45,6 +45,13 @@ pub(super) fn header(
         if icon_button(ui, Icon::Folder, 32.0, "Open another file (Ctrl + O)").clicked() {
             actions.push(EditorAction::OpenFile);
         }
+        ui.add_space(6.0);
+        if button_enabled(ui, Kind::Ghost, None, "Start over", editor.is_edited())
+            .on_hover_text("Clear every edit on this file (Ctrl + Z brings them back)")
+            .clicked()
+        {
+            actions.push(EditorAction::StartOver);
+        }
         let busy = match (editor.keyframes_complete(), editor.waveform_complete()) {
             (false, _) => Some("Finding keyframes…"),
             (true, false) => Some("Reading audio…"),

@@ -230,6 +230,11 @@ impl VibePlayerApp {
                     EditorAction::AudioChanged => {
                         editor.preview_audio(player);
                     }
+                    EditorAction::StartOver => {
+                        editor.start_over();
+                        editor.preview_audio(player);
+                        self.osd.show("Started over");
+                    }
                     _ => {}
                 }
             }

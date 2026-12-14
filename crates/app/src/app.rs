@@ -458,13 +458,20 @@ impl eframe::App for VibePlayerApp {
         let mut settings_changed = false;
         if self.settings_open {
             let theme = self.settings.theme;
-            settings_changed |= crate::settings_window::show(
+            let outcome = crate::settings_window::show(
                 &ctx,
                 &mut self.settings_open,
                 &mut self.settings,
                 &mut self.updates,
                 &mut self.folder_dialog,
+                self.history.cut_sessions.len(),
             );
+            settings_changed |= outcome.settings_changed;
+            if outcome.clear_saved_edits {
+                self.history.forget_cut_sessions();
+                self.save_history();
+                self.osd.show("Saved edits cleared");
+            }
             if self.settings.theme != theme {
                 self.apply_theme(&ctx);
             }

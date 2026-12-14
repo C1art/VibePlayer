@@ -36,6 +36,7 @@ pub enum EditorAction {
     PreviewSelection,
     AudioChanged,
     PreferencesChanged,
+    StartOver,
     Undo,
     Redo,
     Snapshot,

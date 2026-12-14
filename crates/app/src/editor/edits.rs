@@ -5,6 +5,7 @@ use ::export::PieceLayout;
 use cut::{Aspect, Crop, Piece, Ticks};
 use media::Speed;
 
+use super::state::EditState;
 use super::{Editor, PieceEdits, keyframes};
 
 /// The settings each piece has its own of.
@@ -307,6 +308,14 @@ impl Editor {
             || self.state.turn != media::Rotation::None
             || self.state.audio_shift != Ticks::ZERO
             || self.state.loudness != ::export::LoudnessChange::Keep
+    }
+
+    /// Drops every edit in one step that undo can take back.
+    pub fn start_over(&mut self) {
+        self.state = EditState::whole(self.duration);
+        self.aspect = Aspect::Free;
+        self.cropping = None;
+        self.after_history_step();
     }
 
     /// Goes back to before the last change. Returns whether there was one.
