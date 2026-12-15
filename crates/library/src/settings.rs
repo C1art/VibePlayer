@@ -104,6 +104,8 @@ pub struct EditorPreferences {
     /// Splits the clip at the playhead.
     pub split_key: KeyBinding,
     pub export: ExportChoices,
+    /// Playing in the editor plays the edit: dropped pieces skipped, pausing at its end.
+    pub preview_mode: bool,
 }
 
 impl Default for EditorPreferences {
@@ -120,6 +122,7 @@ impl Default for EditorPreferences {
                 alt: false,
             },
             export: ExportChoices::default(),
+            preview_mode: false,
         }
     }
 }
