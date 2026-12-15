@@ -33,6 +33,7 @@ use playback::AudioSelection;
 use crate::os::PendingDialog;
 
 pub use crop_overlay::show as show_crop;
+pub use edits::PREVIEW_SLACK;
 pub use layout::layout;
 pub use panel::{EditorAction, show as show_panel};
 
@@ -62,8 +63,8 @@ pub struct Editor {
     pub aspect: Aspect,
     /// The piece (by its start) whose crop handles are up before any crop is drawn.
     cropping: Option<Ticks>,
-    /// The upright picture's size in pixels, after the editor's turn; `None` without video.
-    frame_size: Option<(u32, u32)>,
+    /// The upright picture's size in pixels, before the editor's turn; `None` without video.
+    upright_size: Option<(u32, u32)>,
     crop_drag: Option<crop_overlay::Drag>,
     pub quality: VideoQuality,
     /// What the export makes, as last chosen.
@@ -98,8 +99,8 @@ pub struct Editor {
     pub snap_to_keyframes: bool,
     /// The split shortcut as written in tooltips.
     pub split_shortcut: String,
-    /// Playing the selection, which stops at the end point.
-    pub previewing: bool,
+    /// Playing plays the edit: dropped pieces are skipped and it pauses at the end.
+    pub preview_mode: bool,
     pub smart_cut: bool,
     /// Why smart cut can't be used for this file, if it can't.
     pub smart_cut_unavailable: Option<String>,
@@ -124,7 +125,7 @@ impl Editor {
             .or_else(|| info.streams_of(StreamKind::Audio).next())?;
         let timebase = primary.timebase?;
         let audio_only = info.video().is_none();
-        let frame_size = info.video().map(|(_, video)| match video.rotation {
+        let upright_size = info.video().map(|(_, video)| match video.rotation {
             Rotation::Clockwise90 | Rotation::Clockwise270 => (video.height, video.width),
             Rotation::None | Rotation::Half => (video.width, video.height),
         });
@@ -142,7 +143,7 @@ impl Editor {
             previewed: None,
             aspect: Aspect::Free,
             cropping: None,
-            frame_size,
+            upright_size,
             crop_drag: None,
             quality: preferences.video_quality,
             // Each file starts as a video; the rest of the choices carry over.
@@ -198,7 +199,7 @@ impl Editor {
             repaint: repaint.clone(),
             snap_to_keyframes: preferences.snap_to_keyframes,
             split_shortcut: crate::shortcuts::label(&preferences.split_key),
-            previewing: false,
+            preview_mode: preferences.preview_mode,
             smart_cut: preferences.smart_cut,
             smart_cut_unavailable: ::export::smart_cut_support(info, primary.index).err(),
             export: None,
@@ -234,6 +235,7 @@ impl Editor {
             self.result = None;
         }
         self.snap_to_keyframes = preferences.snap_to_keyframes;
+        self.preview_mode = preferences.preview_mode;
         self.split_shortcut = crate::shortcuts::label(&preferences.split_key);
         self.smart_cut = preferences.smart_cut;
         self.quality = preferences.video_quality;
@@ -246,6 +248,7 @@ impl Editor {
     /// Carries the editor's switches over to the saved preferences, leaving the rest alone.
     pub fn store_preferences(&self, preferences: &mut EditorPreferences) {
         preferences.snap_to_keyframes = self.snap_to_keyframes;
+        preferences.preview_mode = self.preview_mode;
         preferences.smart_cut = self.smart_cut;
         preferences.video_quality = self.quality;
         preferences.export = self.choices.clone();

@@ -5,7 +5,11 @@ use ::export::PieceLayout;
 use cut::{Aspect, Crop, Piece, Ticks};
 use media::Speed;
 
+use super::state::EditState;
 use super::{Editor, PieceEdits, keyframes};
+
+/// Room for the frame shown after a seek, which can start just before the time sought.
+pub const PREVIEW_SLACK: Ticks = Ticks(40_000);
 
 /// The settings each piece has its own of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,16 @@ impl Editor {
     /// The stretches that get exported, neighbouring kept pieces joined.
     pub fn kept_ranges(&self) -> Vec<(Ticks, Ticks)> {
         self.state.pieces.kept(self.state.start, self.state.end)
+    }
+
+    /// Where playing in preview mode starts over: the first kept piece, once the playhead
+    /// is past the last one.
+    pub fn preview_restart(&self, position: Ticks) -> Option<Ticks> {
+        let ranges = self.kept_ranges();
+        let past_all = ranges
+            .iter()
+            .all(|&(_, end)| position + PREVIEW_SLACK >= end);
+        ranges.first().map(|&(start, _)| start).filter(|_| past_all)
     }
 
     /// The edited piece's number and how many there are, when there are several.
@@ -178,13 +192,19 @@ impl Editor {
         self.state.pieces.edits_at_mut(self.focus)
     }
 
+    /// The picture's size in pixels after the editor's turn, the space crops are in.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
-        self.frame_size
+        let (width, height) = self.upright_size?;
+        Some(if self.state.turn.is_sideways() {
+            (height, width)
+        } else {
+            (width, height)
+        })
     }
 
     /// `crop` kept inside the picture; the whole picture is no crop.
     pub(super) fn fitted_crop(&self, crop: Option<Crop>) -> Option<Crop> {
-        let (width, height) = self.frame_size?;
+        let (width, height) = self.frame_size()?;
         crop.map(|crop| crop.fitted(width, height))
             .filter(|crop| !crop.is_full(width, height))
     }
@@ -220,7 +240,7 @@ impl Editor {
     /// Holds the crop to `aspect`, reshaping the current one around its center.
     pub fn set_aspect(&mut self, aspect: Aspect) {
         self.aspect = aspect;
-        let Some((width, height)) = self.frame_size else {
+        let Some((width, height)) = self.frame_size() else {
             return;
         };
         if aspect != Aspect::Free {
@@ -301,6 +321,14 @@ impl Editor {
             || self.state.turn != media::Rotation::None
             || self.state.audio_shift != Ticks::ZERO
             || self.state.loudness != ::export::LoudnessChange::Keep
+    }
+
+    /// Drops every edit in one step that undo can take back.
+    pub fn start_over(&mut self) {
+        self.state = EditState::whole(self.duration);
+        self.aspect = Aspect::Free;
+        self.cropping = None;
+        self.after_history_step();
     }
 
     /// Goes back to before the last change. Returns whether there was one.

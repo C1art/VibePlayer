@@ -18,6 +18,8 @@ pub enum Kind {
     Secondary,
     /// Text-only until hovered.
     Ghost,
+    /// A switch that is on.
+    Toggled,
 }
 
 /// A text button with an optional leading icon, in one of the three styles.
@@ -76,6 +78,11 @@ pub fn button_enabled(
             },
             Stroke::NONE,
             theme::TEXT,
+        ),
+        Kind::Toggled => (
+            theme::accent().gamma_multiply(if hovered { 0.35 } else { 0.25 }),
+            Stroke::new(1.0, theme::accent()),
+            theme::accent_soft(),
         ),
     };
     let alpha = if enabled { 1.0 } else { 0.4 };

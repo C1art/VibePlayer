@@ -33,9 +33,10 @@ pub enum EditorAction {
     Split,
     /// Keep or drop the piece under the playhead.
     TogglePiece,
-    PreviewSelection,
+    TogglePreviewMode,
     AudioChanged,
     PreferencesChanged,
+    StartOver,
     Undo,
     Redo,
     Snapshot,

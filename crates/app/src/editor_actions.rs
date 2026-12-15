@@ -5,7 +5,7 @@ use eframe::egui;
 use playback::SeekMode;
 
 use crate::app::{VibePlayerApp, unix_now};
-use crate::editor::{Editor, EditorAction};
+use crate::editor::{Editor, EditorAction, PREVIEW_SLACK};
 use crate::os;
 use crate::snapshot::SnapshotRequest;
 
@@ -203,6 +203,8 @@ impl VibePlayerApp {
             EditorAction::Split => self.split_here(),
             EditorAction::SetPoint { start } => self.set_trim_point(start),
             EditorAction::Snapshot => self.take_snapshot(),
+            EditorAction::TogglePlay => self.toggle_play_in_editor(now),
+            EditorAction::TogglePreviewMode => self.toggle_preview_mode(),
             EditorAction::Undo => self.step_history(false),
             EditorAction::Redo => self.step_history(true),
             EditorAction::TogglePiece => self.toggle_piece_here(),
@@ -212,23 +214,16 @@ impl VibePlayerApp {
                 };
                 let player = &mut session.player;
                 match other {
-                    EditorAction::TogglePlay => player.toggle_play(now),
-                    EditorAction::Seek(position, mode) => {
-                        player.seek(position, mode);
-                        editor.previewing = false;
-                    }
+                    EditorAction::Seek(position, mode) => player.seek(position, mode),
                     EditorAction::StepBack => player.step_backward(now),
                     EditorAction::StepForward => player.step_forward(now),
-                    EditorAction::PreviewSelection => {
-                        let first = editor.kept_ranges().first().map(|&(start, _)| start);
-                        if let Some(start) = first {
-                            player.seek(start, SeekMode::Exact);
-                            player.play(now);
-                            editor.previewing = true;
-                        }
-                    }
                     EditorAction::AudioChanged => {
                         editor.preview_audio(player);
+                    }
+                    EditorAction::StartOver => {
+                        editor.start_over();
+                        editor.preview_audio(player);
+                        self.osd.show("Started over");
                     }
                     _ => {}
                 }
@@ -285,35 +280,56 @@ impl VibePlayerApp {
         }
     }
 
-    /// A selection preview pauses at the out point.
-    pub(crate) fn end_preview(&mut self) {
-        let (Some(editor), Some(session)) = (&mut self.editor, &mut self.session) else {
+    /// In preview mode, playing skips what the export leaves out and pauses at its end.
+    pub(crate) fn follow_preview(&mut self) {
+        let (Some(editor), Some(session)) = (&self.editor, &mut self.session) else {
             return;
         };
-        if !editor.previewing {
-            return;
-        }
         let player = &mut session.player;
-        if !player.is_playing() || player.is_seeking() {
-            editor.previewing = player.is_seeking();
+        if !editor.preview_mode || !player.is_playing() || player.is_seeking() {
             return;
         }
-        // Dropped pieces are skipped, as the export leaves them out.
         let position = player.position();
         match editor
             .kept_ranges()
             .iter()
             .find(|&&(_, end)| position < end)
         {
-            // A little slack: the frame shown after the seek can start just before it.
-            Some(&(start, _)) if position + Ticks(40_000) < start => {
+            Some(&(start, _)) if position + PREVIEW_SLACK < start => {
                 player.seek(start, SeekMode::Exact);
             }
             Some(_) => {}
-            None => {
-                player.pause();
-                editor.previewing = false;
-            }
+            None => player.pause(),
         }
+    }
+
+    /// Plays or pauses; in preview mode, playing from past the edit's end starts it over.
+    pub(crate) fn toggle_play_in_editor(&mut self, now: Instant) {
+        let (Some(editor), Some(session)) = (&self.editor, &mut self.session) else {
+            return;
+        };
+        let player = &mut session.player;
+        if editor.preview_mode
+            && !player.is_playing()
+            && let Some(start) = editor.preview_restart(player.position())
+        {
+            player.seek(start, SeekMode::Exact);
+        }
+        player.toggle_play(now);
+    }
+
+    pub(crate) fn toggle_preview_mode(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.preview_mode = !editor.preview_mode;
+        editor.store_preferences(&mut self.settings.editor);
+        let on = editor.preview_mode;
+        self.save_settings();
+        self.osd.show(if on {
+            "Preview on: playing plays the edit"
+        } else {
+            "Preview off"
+        });
     }
 }

@@ -85,6 +85,10 @@ const SECTIONS: &[(&str, &[Row])] = &[
                 keys: Keys::Split,
             },
             row("Delete or restore the piece at the playhead", &[Text("D")]),
+            row(
+                "Preview mode: play the edit as it will be saved",
+                &[Text("P")],
+            ),
             row("Remove the selected split", &[Text("Delete")]),
             row("Undo", &[Text("Ctrl"), Text("Z")]),
             row("Redo", &[Text("Ctrl"), Text("Y")]),

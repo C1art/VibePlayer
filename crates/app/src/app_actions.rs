@@ -68,6 +68,8 @@ impl VibePlayerApp {
             Action::Undo => self.step_history(false),
             Action::Redo => self.step_history(true),
             Action::Snapshot => self.take_snapshot(),
+            Action::TogglePreviewMode => self.toggle_preview_mode(),
+            Action::TogglePlay if self.editor.is_some() => self.toggle_play_in_editor(now),
             Action::Editor(action) => self.apply_editor(action, now),
             other => self.apply_to_player(other, now),
         }
@@ -188,6 +190,7 @@ impl VibePlayerApp {
             | Action::Undo
             | Action::Redo
             | Action::Snapshot
+            | Action::TogglePreviewMode
             | Action::Editor(_) => {}
         }
     }

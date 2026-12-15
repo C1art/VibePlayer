@@ -27,15 +27,23 @@ enum Tab {
 
 const TABS: [Tab; 3] = [Tab::General, Tab::Playback, Tab::Editor];
 
-/// The settings window, in tabs. Returns whether a setting changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outcome {
+    pub settings_changed: bool,
+    pub clear_saved_edits: bool,
+}
+
+/// The settings window, in tabs. `saved_edits` is how many files have edits remembered.
 pub fn show(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     updates: &mut Updates,
     folder_dialog: &mut Option<(FolderKind, PendingDialog)>,
-) -> bool {
-    let mut changed = false;
+    saved_edits: usize,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let changed = &mut outcome.settings_changed;
     let tab_id = egui::Id::unique("settings tab");
     let mut tab: Tab = ctx.data(|data| data.get_temp(tab_id)).unwrap_or_default();
     widgets::window("Settings")
@@ -55,18 +63,43 @@ pub fn show(
             // The same height for every tab, so the window doesn't jump between them.
             ui.vertical(|ui| {
                 ui.set_min_height(250.0);
-                changed |= match tab {
+                *changed |= match tab {
                     Tab::General => general(ui, settings, updates),
                     Tab::Playback => playback(ui, settings, folder_dialog),
                     Tab::Editor => editor(ui, settings, folder_dialog),
                 };
+                if tab == Tab::Editor {
+                    outcome.clear_saved_edits = saved_edits_row(ui, saved_edits);
+                }
             });
             ui.add_space(4.0);
             ui.separator();
             about(ui);
         });
     ctx.data_mut(|data| data.insert_temp(tab_id, tab));
-    changed
+    outcome
+}
+
+/// How many files have edits remembered, and a way to forget them all. Returns whether to.
+fn saved_edits_row(ui: &mut egui::Ui, saved_edits: usize) -> bool {
+    ui.add_space(6.0);
+    section_title(ui, "Saved edits");
+    ui.horizontal(|ui| {
+        let count = match saved_edits {
+            0 => "No files".to_owned(),
+            1 => "1 file".to_owned(),
+            n => format!("{n} files"),
+        };
+        ui.label(count)
+            .on_hover_text("Edits are remembered per file and come back when you edit it again");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::button_enabled(ui, Kind::Secondary, None, "Clear", saved_edits > 0)
+                .on_hover_text("Forget the edits on every file")
+                .clicked()
+        })
+        .inner
+    })
+    .inner
 }
 
 fn general(ui: &mut egui::Ui, settings: &mut Settings, updates: &mut Updates) -> bool {
