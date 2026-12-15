@@ -206,16 +206,23 @@ fn saving(
     {
         editor.export_open = true;
     }
-    let preview = "Play the kept pieces as they will be saved";
-    let previewed = if compact {
-        icon_button(ui, Icon::Play, 32.0, preview).clicked()
+    let preview = "Preview mode (P): playing plays the edit, skipping deleted pieces and \
+                   stopping at the end";
+    let kind = if editor.preview_mode {
+        Kind::Toggled
     } else {
-        button(ui, Kind::Secondary, Some(Icon::Play), "Preview")
+        Kind::Secondary
+    };
+    let toggled = if compact {
+        let mut on = editor.preview_mode;
+        icon_toggle(ui, Icon::Play, &mut on, preview).clicked()
+    } else {
+        button(ui, kind, Some(Icon::Play), "Preview")
             .on_hover_text(preview)
             .clicked()
     };
-    if previewed {
-        actions.push(EditorAction::PreviewSelection);
+    if toggled {
+        actions.push(EditorAction::TogglePreviewMode);
     }
     if !editor.is_audio_only()
         && icon_button(

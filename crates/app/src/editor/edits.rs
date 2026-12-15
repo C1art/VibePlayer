@@ -8,6 +8,9 @@ use media::Speed;
 use super::state::EditState;
 use super::{Editor, PieceEdits, keyframes};
 
+/// Room for the frame shown after a seek, which can start just before the time sought.
+pub const PREVIEW_SLACK: Ticks = Ticks(40_000);
+
 /// The settings each piece has its own of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceSetting {
@@ -33,6 +36,16 @@ impl Editor {
     /// The stretches that get exported, neighbouring kept pieces joined.
     pub fn kept_ranges(&self) -> Vec<(Ticks, Ticks)> {
         self.state.pieces.kept(self.state.start, self.state.end)
+    }
+
+    /// Where playing in preview mode starts over: the first kept piece, once the playhead
+    /// is past the last one.
+    pub fn preview_restart(&self, position: Ticks) -> Option<Ticks> {
+        let ranges = self.kept_ranges();
+        let past_all = ranges
+            .iter()
+            .all(|&(_, end)| position + PREVIEW_SLACK >= end);
+        ranges.first().map(|&(start, _)| start).filter(|_| past_all)
     }
 
     /// The edited piece's number and how many there are, when there are several.

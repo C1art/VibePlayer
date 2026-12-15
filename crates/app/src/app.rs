@@ -413,7 +413,7 @@ impl eframe::App for VibePlayerApp {
             &self.settings.editor.split_key,
         ));
         self.poll_session(&ctx, frame, now);
-        self.end_preview();
+        self.follow_preview();
         if let Some(editor) = &mut self.editor {
             if let Some(session) = &mut self.session {
                 editor.follow_player(&mut session.player);
@@ -512,12 +512,6 @@ impl eframe::App for VibePlayerApp {
         self.hold_playback_while_scrubbing(&actions);
         self.handle_scrub_throttle(&ctx, &mut actions, now);
         for action in actions {
-            // Any seek ends a selection preview (starting one sets it again).
-            if moves_playhead(&action)
-                && let Some(editor) = &mut self.editor
-            {
-                editor.previewing = false;
-            }
             self.apply(&ctx, action, now);
         }
         self.resume_after_scrubbing(&ctx, now);
@@ -843,10 +837,7 @@ fn moves_playhead(action: &Action) -> bool {
             | Action::StepBack
             | Action::StepForward
             | Action::Editor(
-                EditorAction::Seek(..)
-                    | EditorAction::PreviewSelection
-                    | EditorAction::StepBack
-                    | EditorAction::StepForward
+                EditorAction::Seek(..) | EditorAction::StepBack | EditorAction::StepForward
             )
     )
 }

@@ -50,6 +50,8 @@ pub enum Action {
     Redo,
     /// Save the frame on screen as a picture.
     Snapshot,
+    /// Make playing in the editor play the edit (editor only).
+    TogglePreviewMode,
     ShowOpenDialog,
     Open(PathBuf),
     SelectAudio(playback::AudioSelection),
