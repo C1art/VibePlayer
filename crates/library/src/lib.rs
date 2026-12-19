@@ -10,7 +10,9 @@ mod settings;
 mod store;
 
 pub use error::LibraryError;
-pub use export_choices::{ContainerChoice, ExportChoices, OutputChoice, SizeChoice};
+pub use export_choices::{
+    AudioFormatChoice, ContainerChoice, ExportChoices, OutputChoice, SizeChoice,
+};
 pub use history::{CutSession, History, PieceSession, RecentFile, ResumeEntry, TrackSession};
 pub use saver::Saver;
 pub use settings::{
