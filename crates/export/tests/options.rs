@@ -127,13 +127,18 @@ fn audio_only_leaves_the_picture_and_subtitles_behind() {
     assert_eq!(kinds, vec![StreamKind::Audio, StreamKind::Audio]);
 }
 
-/// Exports `source`'s audio from 0.5 to 1.5 s as MP3; returns the result and the output.
-fn as_mp3(source: &str, out: &str, kind: OutputKind) -> (ExportResult, media::MediaInfo) {
+/// Exports `source`'s audio from 0.5 to 1.5 s in `format`; returns the result and the output.
+fn converted(
+    source: &str,
+    out: &str,
+    kind: OutputKind,
+    format: AudioFormat,
+) -> (ExportResult, media::MediaInfo) {
     let source = fixture(source);
     let out = output(out);
     let options = OutputOptions {
         kind,
-        audio_format: AudioFormat::Mp3,
+        audio_format: format,
         ..OutputOptions::default()
     };
     let result = export(
@@ -152,7 +157,12 @@ fn audio_streams(info: &media::MediaInfo) -> Vec<&media::StreamInfo> {
 #[test]
 #[ignore = "needs FFmpeg with libmp3lame"]
 fn a_video_s_aac_audio_comes_out_as_mp3() {
-    let (result, info) = as_mp3("h264_bframes.mp4", "from_video.mp3", OutputKind::AudioOnly);
+    let (result, info) = converted(
+        "h264_bframes.mp4",
+        "from_video.mp3",
+        OutputKind::AudioOnly,
+        AudioFormat::Mp3,
+    );
     assert!(result.reencoded_audio);
     let audio = audio_streams(&info);
     assert_eq!(audio.len(), 1);
@@ -162,7 +172,12 @@ fn a_video_s_aac_audio_comes_out_as_mp3() {
 #[test]
 #[ignore = "needs FFmpeg with libmp3lame"]
 fn an_mp3_kept_as_mp3_is_copied() {
-    let (result, info) = as_mp3("song.mp3", "copied.mp3", OutputKind::Video);
+    let (result, info) = converted(
+        "song.mp3",
+        "copied.mp3",
+        OutputKind::Video,
+        AudioFormat::Mp3,
+    );
     assert!(!result.reencoded_audio);
     assert_eq!(audio_streams(&info)[0].codec, "mp3");
 }
@@ -170,13 +185,41 @@ fn an_mp3_kept_as_mp3_is_copied() {
 #[test]
 #[ignore = "needs FFmpeg with libmp3lame"]
 fn surround_sound_is_mixed_down_to_stereo_mp3() {
-    let (_, info) = as_mp3("surround.m4a", "stereo.mp3", OutputKind::Video);
+    let (_, info) = converted(
+        "surround.m4a",
+        "stereo.mp3",
+        OutputKind::Video,
+        AudioFormat::Mp3,
+    );
     let audio = audio_streams(&info);
     assert_eq!(audio[0].codec, "mp3");
     let Some(media::StreamDetails::Audio(details)) = audio.first().map(|s| &s.details) else {
         panic!("no audio details");
     };
     assert_eq!(details.channels, 2);
+}
+
+#[test]
+#[ignore]
+fn each_audio_format_comes_out_in_its_codec() {
+    for (format, out, codec) in [
+        (AudioFormat::M4a, "from_mp3.m4a", "aac"),
+        (AudioFormat::Flac, "from_mp3.flac", "flac"),
+        (AudioFormat::Wav, "from_mp3.wav", "pcm_s16le"),
+    ] {
+        let (result, info) = converted("song.mp3", out, OutputKind::Video, format);
+        assert!(result.reencoded_audio, "{out}");
+        let audio = audio_streams(&info);
+        assert_eq!(audio.len(), 1, "{out}");
+        assert_eq!(audio[0].codec, codec, "{out}");
+    }
+}
+
+#[test]
+#[ignore]
+fn a_24_bit_flac_keeps_its_depth_as_wav() {
+    let (_, info) = converted("deep.flac", "deep.wav", OutputKind::Video, AudioFormat::Wav);
+    assert_eq!(audio_streams(&info)[0].codec, "pcm_s24le");
 }
 
 #[test]

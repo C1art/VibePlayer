@@ -185,7 +185,7 @@ pub(crate) fn remux(
                 stream.index,
                 input_timebase,
                 AudioCodec {
-                    name: options.audio_encoder(),
+                    name: options.audio_encoder(stream),
                     bit_rate: options.audio_bit_rate(stream.bit_rate),
                 },
                 joined,

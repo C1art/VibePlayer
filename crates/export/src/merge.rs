@@ -77,7 +77,9 @@ impl MergedAudio {
             .max();
         let params = demuxer.stream_params(lead)?;
         let codec = AudioCodec {
-            name: options.audio_encoder(),
+            name: info
+                .stream(lead)
+                .and_then(|stream| options.audio_encoder(stream)),
             bit_rate: options.audio_bit_rate(source_bit_rate),
         };
         let mut encoder = codec.open(&params, muxer.needs_global_header())?;
