@@ -32,7 +32,7 @@ pub use audio_edits::{AudioEdits, Sound, TrackEdit, TrackKeep, TrackOutput};
 pub use color::{ColorInfo, ColorRange, Matrix, Primaries, Transfer};
 pub use cover_art::cover_art;
 pub use demux::Demuxer;
-pub use encode::{VideoEncoder, smart_cut_encoder};
+pub use encode::{MP3_ENCODER, VideoEncoder, can_make_mp3, smart_cut_encoder};
 pub use error::MediaError;
 pub use ffi::{MasteringLuminance, Packet, StreamParams};
 pub use gpu::{GpuPicture, GpuSharing, SharedSurfaces, SlotLease, SurfaceFormat};
