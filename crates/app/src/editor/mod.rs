@@ -4,6 +4,7 @@ mod audio_edits;
 mod crop_overlay;
 mod edits;
 mod export;
+mod export_audio;
 mod export_dialog;
 mod inspector;
 mod inspector_whole;

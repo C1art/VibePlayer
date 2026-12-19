@@ -14,13 +14,23 @@ fn mp3_encoder_exists() -> bool {
     *EXISTS.get_or_init(media::can_make_mp3)
 }
 
-/// Why the export can't be MP3 just now.
+/// Why the audio can't be put in another format just now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mp3Blocker {
-    /// The export has video, or FFmpeg has no MP3 encoder.
+pub enum FormatBlocker {
+    /// The export has video.
     NotOffered,
-    /// MP3 holds one track: several are kept apart.
+    /// The formats hold one track: several are kept apart.
     SeveralTracks,
+}
+
+fn audio_format(choice: AudioFormatChoice) -> AudioFormat {
+    match choice {
+        AudioFormatChoice::Same => AudioFormat::Same,
+        AudioFormatChoice::Mp3 => AudioFormat::Mp3,
+        AudioFormatChoice::M4a => AudioFormat::M4a,
+        AudioFormatChoice::Flac => AudioFormat::Flac,
+        AudioFormatChoice::Wav => AudioFormat::Wav,
+    }
 }
 
 impl Editor {
@@ -38,32 +48,44 @@ impl Editor {
         self.kept_tracks().len()
     }
 
-    /// Whether MP3 can be picked for this export, and if not, why.
-    pub fn mp3_blocker(&self) -> Option<Mp3Blocker> {
+    /// Whether the audio can be put in another format for this export, and if not, why.
+    pub fn format_blocker(&self) -> Option<FormatBlocker> {
         let no_video = self.audio_only || self.output_choice() == OutputChoice::AudioOnly;
-        if !no_video || !mp3_encoder_exists() {
-            Some(Mp3Blocker::NotOffered)
+        if !no_video {
+            Some(FormatBlocker::NotOffered)
         } else if self.kept_audio_streams() > 1 && !self.merges_tracks() {
-            Some(Mp3Blocker::SeveralTracks)
+            Some(FormatBlocker::SeveralTracks)
         } else {
             None
         }
     }
 
-    pub fn makes_mp3(&self) -> bool {
-        self.choices.audio_format == AudioFormatChoice::Mp3 && self.mp3_blocker().is_none()
-    }
-
-    /// Whether making MP3 re-encodes a kept track that isn't MP3 already.
-    pub fn converts_to_mp3(&self) -> bool {
-        self.makes_mp3()
+    /// Whether `choice` is worth offering: FFmpeg can make it and a kept track isn't in it.
+    pub fn offers(&self, choice: AudioFormatChoice) -> bool {
+        let format = audio_format(choice);
+        (choice != AudioFormatChoice::Mp3 || mp3_encoder_exists())
             && self
                 .audio_streams
                 .iter()
                 .zip(&self.audio_codecs)
                 .any(|(stream, codec)| {
-                    !self.state.tracks.get(*stream).is_removed() && codec != "mp3"
+                    !self.state.tracks.get(*stream).is_removed() && !format.holds(codec)
                 })
+    }
+
+    /// The format picked, kept to what this export can do.
+    pub fn format_choice(&self) -> AudioFormatChoice {
+        let choice = self.choices.audio_format;
+        if self.format_blocker().is_none() && self.offers(choice) {
+            choice
+        } else {
+            AudioFormatChoice::Same
+        }
+    }
+
+    /// Whether the audio is re-encoded into another format.
+    pub fn converts_audio(&self) -> bool {
+        self.format_choice() != AudioFormatChoice::Same
     }
 
     /// Whether the export cuts on audio frames rather than video keyframes.
@@ -114,11 +136,7 @@ impl Editor {
             } else {
                 SubtitleKeep::Drop
             },
-            audio_format: if self.makes_mp3() {
-                AudioFormat::Mp3
-            } else {
-                AudioFormat::Same
-            },
+            audio_format: audio_format(self.format_choice()),
         }
     }
 
@@ -126,7 +144,7 @@ impl Editor {
     pub fn output_extension(&self) -> Option<&'static str> {
         match self.output_choice() {
             OutputChoice::Gif => Some("gif"),
-            _ if self.makes_mp3() => Some("mp3"),
+            _ if self.converts_audio() => audio_format(self.format_choice()).extension(),
             OutputChoice::AudioOnly => Some(self.audio_extension()),
             OutputChoice::Video => match self.choices.container {
                 _ if self.audio_only => None,
