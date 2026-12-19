@@ -41,7 +41,21 @@ pub struct OutputOptions {
     pub loudness: LoudnessChange,
     pub metadata: MetadataKeep,
     pub subtitles: SubtitleKeep,
+    pub audio_format: AudioFormat,
 }
+
+/// What codec the audio comes out in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioFormat {
+    /// Each track keeps its own.
+    #[default]
+    Same,
+    /// MP3, for a file with no video: one track, at most stereo.
+    Mp3,
+}
+
+/// MP3 bit rates kept to a range that sounds good without wasting space.
+const MP3_BIT_RATES: (u64, u64) = (192_000, 320_000);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputKind {
@@ -90,6 +104,28 @@ impl OutputOptions {
     /// Whether the whole video is re-encoded whatever the pieces do.
     pub fn reencodes_video(&self) -> bool {
         self.size != SizeLimit::Original || matches!(self.kind, OutputKind::Gif { .. })
+    }
+
+    /// The encoder audio is converted with, when a format is chosen.
+    pub fn audio_encoder(&self) -> Option<&'static str> {
+        match self.audio_format {
+            AudioFormat::Same => None,
+            AudioFormat::Mp3 => Some(media::MP3_ENCODER),
+        }
+    }
+
+    /// Whether a track in `codec` has to be re-encoded to come out in the chosen format.
+    pub fn converts_audio(&self, codec: &str) -> bool {
+        self.audio_format == AudioFormat::Mp3 && codec != "mp3"
+    }
+
+    /// The bit rate for re-encoded audio whose source has `source`.
+    pub fn audio_bit_rate(&self, source: Option<u64>) -> u64 {
+        let rate = source.unwrap_or(crate::remux::DEFAULT_AUDIO_BIT_RATE);
+        match self.audio_format {
+            AudioFormat::Same => rate,
+            AudioFormat::Mp3 => rate.clamp(MP3_BIT_RATES.0, MP3_BIT_RATES.1),
+        }
     }
 
     /// Whether every kept audio track is re-encoded whatever the pieces do.

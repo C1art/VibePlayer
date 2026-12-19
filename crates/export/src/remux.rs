@@ -15,7 +15,7 @@ use crate::loudness::normalizing_gain;
 use crate::merge::MergedAudio;
 use crate::piece::{PrimaryTrack, Writer};
 use crate::placement::Placement;
-use crate::reencode::Reencode;
+use crate::reencode::{AudioCodec, Reencode};
 use crate::timeline;
 use crate::transcode::{Look, VideoReencode};
 
@@ -155,7 +155,7 @@ pub(crate) fn remux(
                         &mut muxer,
                         &info,
                         merged_inputs.clone(),
-                        DEFAULT_AUDIO_BIT_RATE,
+                        options,
                     )?;
                     mix.gains = merged_inputs
                         .iter()
@@ -172,19 +172,22 @@ pub(crate) fn remux(
             && (joined
                 || speed_changed
                 || options.reencodes_audio()
+                || options.converts_audio(&stream.codec)
                 || segments
                     .iter()
                     .any(|segment| segment.changes_level(stream.index))
                 || rewritten_losslessly(&info, stream))
         {
             reencoded_audio = true;
-            let bit_rate = stream.bit_rate.unwrap_or(DEFAULT_AUDIO_BIT_RATE);
             let mut reencode = Reencode::open(
                 &demuxer,
                 &mut muxer,
                 stream.index,
                 input_timebase,
-                bit_rate,
+                AudioCodec {
+                    name: options.audio_encoder(),
+                    bit_rate: options.audio_bit_rate(stream.bit_rate),
+                },
                 joined,
             )?;
             reencode.gain = gain(stream.index)?;

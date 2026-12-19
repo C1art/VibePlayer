@@ -87,6 +87,10 @@ ff -f lavfi -i "aevalsrc=0.3*sin(2*PI*440*t)+0.05*random(0):s=48000:d=3" -c:a fl
   -sample_fmt s32 -bits_per_raw_sample 24 deep.flac
 ff -f lavfi -i "sine=frequency=440:sample_rate=16000:duration=3" -ac 2 tone.wav
 
+# Surround sound: 5.1 AAC, which MP3 can only hold mixed down to stereo.
+ff -f lavfi -i "$tone:duration=2" -af "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0" \
+  -c:a aac -b:a 96k surround.m4a
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 
