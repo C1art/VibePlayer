@@ -62,6 +62,9 @@ pub enum AudioFormatChoice {
     #[default]
     Same,
     Mp3,
+    M4a,
+    Flac,
+    Wav,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
