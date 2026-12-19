@@ -4,8 +4,9 @@
 use ::export::PieceLayout;
 use cut::VideoQuality;
 use eframe::egui::{self, Align, Layout, RichText, vec2};
-use library::{ContainerChoice, OutputChoice, SizeChoice};
+use library::{AudioFormatChoice, ContainerChoice, OutputChoice, SizeChoice};
 
+use super::output::Mp3Blocker;
 use super::panel::clock;
 use super::summary::{Status, Summary};
 use super::{Editor, EditorAction};
@@ -91,7 +92,7 @@ fn choices(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     match editor.output_choice() {
         OutputChoice::Video if !editor.is_audio_only() => changed |= video(ui, editor),
         OutputChoice::Gif => changed |= gif(ui, editor),
-        OutputChoice::Video | OutputChoice::AudioOnly => {}
+        OutputChoice::Video | OutputChoice::AudioOnly => changed |= audio_format(ui, editor),
     }
     if editor.kept_ranges().len() > 1 {
         let picked = usize::from(editor.layout() == PieceLayout::Separate);
@@ -128,6 +129,37 @@ fn choices(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
             )
             .changed();
     }
+    changed
+}
+
+/// The source's own codec or MP3, for an export with no video.
+fn audio_format(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
+    let blocker = editor.mp3_blocker();
+    // Already MP3: there's nothing to choose between.
+    if blocker == Some(Mp3Blocker::NotOffered) || editor.audio_extension() == "mp3" {
+        return false;
+    }
+    let extension = match editor.source().extension() {
+        Some(extension) if editor.is_audio_only() => extension.to_string_lossy().to_lowercase(),
+        _ => editor.audio_extension().to_owned(),
+    };
+    let same = format!("Same (.{extension})");
+    let formats = [AudioFormatChoice::Same, AudioFormatChoice::Mp3];
+    let picked = usize::from(editor.makes_mp3());
+    let mut changed = false;
+    ui.add_enabled_ui(blocker.is_none(), |ui| {
+        changed = pick(
+            ui,
+            "Format",
+            &[same.as_str(), "MP3"],
+            Some(picked),
+            |index| {
+                editor.choices.audio_format = formats[index];
+            },
+        );
+    })
+    .response
+    .on_disabled_hover_text("MP3 holds one track: keep one, or mix them into one");
     changed
 }
 

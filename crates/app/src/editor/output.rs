@@ -1,10 +1,27 @@
 //! What the export makes: the choices in the export window turned into the export's options
 //! and the file's extension.
 
-use ::export::{MetadataKeep, OutputKind, OutputOptions, SizeLimit, SubtitleKeep};
-use library::{ContainerChoice, OutputChoice, SizeChoice};
+use std::sync::OnceLock;
+
+use ::export::{AudioFormat, MetadataKeep, OutputKind, OutputOptions, SizeLimit, SubtitleKeep};
+use library::{AudioFormatChoice, ContainerChoice, OutputChoice, SizeChoice};
 
 use super::Editor;
+
+/// Whether this FFmpeg can make MP3, looked up once.
+fn mp3_encoder_exists() -> bool {
+    static EXISTS: OnceLock<bool> = OnceLock::new();
+    *EXISTS.get_or_init(media::can_make_mp3)
+}
+
+/// Why the export can't be MP3 just now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mp3Blocker {
+    /// The export has video, or FFmpeg has no MP3 encoder.
+    NotOffered,
+    /// MP3 holds one track: several are kept apart.
+    SeveralTracks,
+}
 
 impl Editor {
     /// What the export makes, kept to what this file can give.
@@ -19,6 +36,34 @@ impl Editor {
 
     fn kept_audio_streams(&self) -> usize {
         self.kept_tracks().len()
+    }
+
+    /// Whether MP3 can be picked for this export, and if not, why.
+    pub fn mp3_blocker(&self) -> Option<Mp3Blocker> {
+        let no_video = self.audio_only || self.output_choice() == OutputChoice::AudioOnly;
+        if !no_video || !mp3_encoder_exists() {
+            Some(Mp3Blocker::NotOffered)
+        } else if self.kept_audio_streams() > 1 && !self.merges_tracks() {
+            Some(Mp3Blocker::SeveralTracks)
+        } else {
+            None
+        }
+    }
+
+    pub fn makes_mp3(&self) -> bool {
+        self.choices.audio_format == AudioFormatChoice::Mp3 && self.mp3_blocker().is_none()
+    }
+
+    /// Whether making MP3 re-encodes a kept track that isn't MP3 already.
+    pub fn converts_to_mp3(&self) -> bool {
+        self.makes_mp3()
+            && self
+                .audio_streams
+                .iter()
+                .zip(&self.audio_codecs)
+                .any(|(stream, codec)| {
+                    !self.state.tracks.get(*stream).is_removed() && codec != "mp3"
+                })
     }
 
     /// Whether the export cuts on audio frames rather than video keyframes.
@@ -69,6 +114,11 @@ impl Editor {
             } else {
                 SubtitleKeep::Drop
             },
+            audio_format: if self.makes_mp3() {
+                AudioFormat::Mp3
+            } else {
+                AudioFormat::Same
+            },
         }
     }
 
@@ -76,6 +126,7 @@ impl Editor {
     pub fn output_extension(&self) -> Option<&'static str> {
         match self.output_choice() {
             OutputChoice::Gif => Some("gif"),
+            _ if self.makes_mp3() => Some("mp3"),
             OutputChoice::AudioOnly => Some(self.audio_extension()),
             OutputChoice::Video => match self.choices.container {
                 _ if self.audio_only => None,
@@ -88,7 +139,7 @@ impl Editor {
     }
 
     /// The usual file for the kept audio's codec; Matroska for several tracks kept apart.
-    fn audio_extension(&self) -> &'static str {
+    pub(super) fn audio_extension(&self) -> &'static str {
         let mut codecs = self
             .audio_streams
             .iter()

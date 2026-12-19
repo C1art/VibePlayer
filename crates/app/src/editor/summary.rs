@@ -124,6 +124,9 @@ fn audio(editor: &Editor) -> Option<Status> {
     if editor.joins_stretches() {
         reasons.push("joins between pieces");
     }
+    if editor.converts_to_mp3() {
+        reasons.push("conversion to MP3");
+    }
     if reasons.is_empty() && editor.rewrites_losslessly() {
         // A FLAC file's length lives in a header that copying can't fix.
         return Some(Status::new(
