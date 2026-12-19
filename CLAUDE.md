@@ -11,7 +11,7 @@ VibePlayer: a light Windows 11 video and music player in Rust with a simple, mos
   - **Rotate** in quarter turns, lossless (only the rotation tag changes).
   - **Audio:** per-track volume, a basic EQ, mute, removal, merging tracks into one, loudness normalizing, and a sync offset (delay).
   - Crop, speed, mute, volume and EQ apply to the piece under the playhead (or to all pieces at once); rotation, track removal, merging, loudness and the sync offset apply to the whole export. Joined pieces take the first one's frame size.
-  - **Export:** a video (same container, MP4, MKV or MOV), audio only (copied when it can be), or a GIF. Optional fit to a resolution or a file size (re-encodes), strip metadata, drop subtitles.
+  - **Export:** a video (same container, MP4, MKV or MOV), audio only (copied when it can be, or converted to MP3), or a GIF. An audio file can also be converted to MP3. Optional fit to a resolution or a file size (re-encodes), strip metadata, drop subtitles.
   - **Snapshot:** save the frame under the playhead as a PNG.
   - Nothing else. EQ exists only here; the player has plain volume.
 - **Installer:** Inno Setup installer and uninstaller; registers file types so the user can choose VibePlayer to open videos.
@@ -82,7 +82,7 @@ After every change, in order: format, lint, test the changed crate. Test the who
 - **Export:**
   - Video packets are copied byte-for-byte unless the user asks for crop, speed, a smaller size or a GIF; rotation only changes the tag. The opt-in smart cut (H.264/HEVC) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
   - Crop, speed or a smaller size re-encode the whole video (GPU encoder if one opens, else CPU) at a quality the user picks. The editor says plainly, before export, that the video will be re-encoded and why; it never re-encodes without saying so.
-  - Audio is copied unless volume, EQ, mute, speed, merging, loudness or a delay change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
+  - Audio is copied unless volume, EQ, mute, speed, merging, loudness, a delay or conversion to MP3 change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
   - The UI shows where each cut actually lands before export. Never move a cut point silently.
   - Keep every stream (subtitles included), metadata and chapters unless the user drops them. Rebase timestamps to zero.
   - Write to a temp file, verify by probing, then rename. Never overwrite a source.
@@ -105,7 +105,7 @@ After every change, in order: format, lint, test the changed crate. Test the who
 - Test what can break in non-obvious ways: timebase math, keyframe snapping, cut planning and rebasing, seek generations, frame stepping, version comparison and update prompts, settings migrations, audio buffer sizing.
 - Export tests check that copied packets are byte-identical to the source and the output probes as planned; smart-cut tests decode the output and compare every frame with the source.
 - Don't test egui layout, trivial accessors, derived impls or third-party behavior. One test per behavior.
-- Tests needing a GPU or real decoding are `#[ignore]` and use `tests/fixtures/`: each file under 1 MB, covering open GOP, B-frames, VFR, interlaced, multiple audio tracks, HDR, MP4/MKV/TS and a truncated file.
+- Tests needing a GPU or real decoding are `#[ignore]` and use `tests/fixtures/`: each file under 1 MB, covering open GOP, B-frames, VFR, interlaced, multiple audio tracks, 5.1 audio, HDR, MP4/MKV/TS and a truncated file.
 
 ## Benchmarks
 
