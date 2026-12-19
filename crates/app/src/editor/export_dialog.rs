@@ -91,7 +91,9 @@ fn choices(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     match editor.output_choice() {
         OutputChoice::Video if !editor.is_audio_only() => changed |= video(ui, editor),
         OutputChoice::Gif => changed |= gif(ui, editor),
-        OutputChoice::Video | OutputChoice::AudioOnly => {}
+        OutputChoice::Video | OutputChoice::AudioOnly => {
+            changed |= super::export_audio::audio_format(ui, editor);
+        }
     }
     if editor.kept_ranges().len() > 1 {
         let picked = usize::from(editor.layout() == PieceLayout::Separate);
@@ -265,6 +267,17 @@ fn pick(
     mut on_pick: impl FnMut(usize),
 ) -> bool {
     let mut changed = false;
+    labelled(ui, label, |ui| {
+        if let Some(index) = chips(ui, labels, picked) {
+            on_pick(index);
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// A row with `label` on the left and `add_contents` beside it.
+pub(super) fn labelled(ui: &mut egui::Ui, label: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             vec2(LABEL_WIDTH, 28.0),
@@ -272,13 +285,12 @@ fn pick(
             |ui| section_title(ui, label),
         );
         ui.vertical(|ui| {
-            if let Some(index) = chips(ui, labels, picked) {
-                on_pick(index);
-                changed = true;
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                add_contents(ui);
+            });
         });
     });
-    changed
 }
 
 /// What happens to the video and audio, and where the cuts land.

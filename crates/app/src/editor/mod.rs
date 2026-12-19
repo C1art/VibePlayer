@@ -4,6 +4,7 @@ mod audio_edits;
 mod crop_overlay;
 mod edits;
 mod export;
+mod export_audio;
 mod export_dialog;
 mod inspector;
 mod inspector_whole;
@@ -26,7 +27,7 @@ use std::path::PathBuf;
 use ::export::{ExportJob, ExportResult};
 use cut::{Aspect, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
 use eframe::egui;
-use library::{CutSession, EditorPreferences, ExportChoices, OutputChoice};
+use library::{AudioFormatChoice, CutSession, EditorPreferences, ExportChoices, OutputChoice};
 use media::{AudioEdits, MediaInfo, Rotation, Speed, StreamKind};
 use playback::AudioSelection;
 
@@ -146,9 +147,10 @@ impl Editor {
             upright_size,
             crop_drag: None,
             quality: preferences.video_quality,
-            // Each file starts as a video; the rest of the choices carry over.
+            // Each file starts as itself, nothing converted; the rest of the choices carry over.
             choices: ExportChoices {
                 kind: OutputChoice::Video,
+                audio_format: AudioFormatChoice::Same,
                 ..preferences.export.clone()
             },
             export_open: false,
@@ -241,6 +243,7 @@ impl Editor {
         self.quality = preferences.video_quality;
         self.choices = ExportChoices {
             kind: self.choices.kind,
+            audio_format: self.choices.audio_format,
             ..preferences.export.clone()
         };
     }

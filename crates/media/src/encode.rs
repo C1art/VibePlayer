@@ -19,6 +19,14 @@ pub fn smart_cut_encoder(codec: &str) -> Option<&'static str> {
     CodecContext::encoder_exists(name).then_some(name)
 }
 
+/// The encoder for MP3 audio.
+pub const MP3_ENCODER: &str = "libmp3lame";
+
+/// Whether FFmpeg can make MP3 audio.
+pub fn can_make_mp3() -> bool {
+    CodecContext::encoder_exists(MP3_ENCODER)
+}
+
 impl VideoEncoder {
     /// An encoder producing frames like `first`, stamped in `timebase`.
     pub fn for_smart_cut(

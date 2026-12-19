@@ -3,7 +3,7 @@
 
 use cut::Ticks;
 use eframe::egui;
-use library::OutputChoice;
+use library::{AudioFormatChoice, OutputChoice};
 use media::Speed;
 
 use super::Editor;
@@ -53,7 +53,7 @@ pub(super) fn summary(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) 
     Summary {
         video,
         audio,
-        cuts: status(editor, plans, cuts),
+        cuts: status(editor, plans, cuts, audio_reencoded),
         badge,
     }
 }
@@ -124,6 +124,13 @@ fn audio(editor: &Editor) -> Option<Status> {
     if editor.joins_stretches() {
         reasons.push("joins between pieces");
     }
+    match editor.format_choice() {
+        AudioFormatChoice::Same => {}
+        AudioFormatChoice::Mp3 => reasons.push("conversion to MP3"),
+        AudioFormatChoice::M4a => reasons.push("conversion to M4A"),
+        AudioFormatChoice::Flac => reasons.push("conversion to FLAC"),
+        AudioFormatChoice::Wav => reasons.push("conversion to WAV"),
+    }
     if reasons.is_empty() && editor.rewrites_losslessly() {
         // A FLAC file's length lives in a header that copying can't fix.
         return Some(Status::new(
@@ -153,7 +160,12 @@ fn listed(items: &[&str]) -> String {
 }
 
 /// Where the cuts land.
-fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
+fn status(
+    editor: &Editor,
+    plans: Option<&Plans>,
+    cuts: &[CutView],
+    audio_reencoded: bool,
+) -> Status {
     let on_audio = editor.cuts_on_audio();
     match plans {
         None if on_audio => Status::new("Reading the audio around the cuts…", theme::TEXT_DIM),
@@ -167,7 +179,7 @@ fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
             Status::new("Every cut lands exactly where you put it.", theme::SUCCESS)
         }
         Some(Ok(_)) => match cuts {
-            [cut] if on_audio => audio_cut(cut),
+            [cut] if on_audio => audio_cut(cut, audio_reencoded),
             [cut] => video_cut(cut),
             _ => pieces(cuts, on_audio),
         },
@@ -175,13 +187,16 @@ fn status(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) -> Status {
 }
 
 /// A file without video starts on a whole audio frame.
-fn audio_cut(cut: &CutView) -> Status {
+fn audio_cut(cut: &CutView, reencoded: bool) -> Status {
     let shift = seconds(cut.requested - cut.start);
     if shift > 0.0005 {
+        let why = if reencoded {
+            ""
+        } else {
+            ", so nothing is re-encoded"
+        };
         Status::new(
-            format!(
-                "Starts on the audio frame {shift:.3} s before your start, so nothing is re-encoded."
-            ),
+            format!("Starts on the audio frame {shift:.3} s before your start{why}."),
             theme::keyframe(),
         )
     } else if shift < -0.0005 {

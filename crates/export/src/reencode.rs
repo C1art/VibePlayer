@@ -3,11 +3,36 @@
 use cut::{StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEffects, AudioEncoder, AudioFrame, AudioTarget, Decibels, Demuxer, Muxer,
-    Packet, SampleConverter,
+    Packet, SampleConverter, StreamParams,
 };
 
 use crate::ExportError;
 use crate::placement::{Placement, next_audio_position};
+
+/// The encoder for re-encoded audio: `name`, or one like the source's when `None`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AudioCodec {
+    pub name: Option<&'static str>,
+    pub bit_rate: u64,
+}
+
+impl AudioCodec {
+    /// A named encoder must open; otherwise the source's codec, then AAC, are tried.
+    pub fn open(
+        self,
+        params: &StreamParams,
+        global_header: bool,
+    ) -> Result<AudioEncoder, ExportError> {
+        let encoder =
+            match self.name {
+                Some(name) => AudioEncoder::open(params, Some(name), self.bit_rate, global_header)?,
+                None => AudioEncoder::open(params, None, self.bit_rate, global_header).or_else(
+                    |_| AudioEncoder::open(params, Some("aac"), self.bit_rate, global_header),
+                )?,
+            };
+        Ok(encoder)
+    }
+}
 
 pub(crate) struct Reencode {
     pub index: StreamIndex,
@@ -28,19 +53,18 @@ pub(crate) struct Reencode {
 }
 
 impl Reencode {
-    /// Opens an encoder like the source's (AAC if that can't be had) and adds its stream.
+    /// Opens the encoder `codec` names, or else one like the source's (AAC if that can't be
+    /// had), and adds its stream.
     pub fn open(
         demuxer: &Demuxer,
         muxer: &mut Muxer,
         input: StreamIndex,
         input_timebase: Timebase,
-        bit_rate: u64,
+        codec: AudioCodec,
         joined: bool,
     ) -> Result<Reencode, ExportError> {
         let params = demuxer.stream_params(input)?;
-        let global_header = muxer.needs_global_header();
-        let mut encoder = AudioEncoder::open(&params, None, bit_rate, global_header)
-            .or_else(|_| AudioEncoder::open(&params, Some("aac"), bit_rate, global_header))?;
+        let mut encoder = codec.open(&params, muxer.needs_global_header())?;
         let index = muxer.add_encoded_stream(&mut encoder, demuxer, input)?;
         let target = encoder.target();
         let (decoded, converter) = if joined {

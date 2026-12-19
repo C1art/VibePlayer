@@ -7,9 +7,10 @@ use std::thread;
 use crossbeam::channel::{self, Receiver};
 use cut::{Crop, CutPlan, StreamIndex, Ticks, VideoQuality};
 
-use media::{AudioEdits, Rotation, Speed};
+use media::{AudioEdits, Rotation, Speed, StreamInfo};
 
 use crate::ExportError;
+use crate::audio_format::AudioFormat;
 use crate::naming::{numbered, temp_path};
 use crate::remux::remux;
 use crate::verify::verify;
@@ -41,6 +42,7 @@ pub struct OutputOptions {
     pub loudness: LoudnessChange,
     pub metadata: MetadataKeep,
     pub subtitles: SubtitleKeep,
+    pub audio_format: AudioFormat,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,6 +92,22 @@ impl OutputOptions {
     /// Whether the whole video is re-encoded whatever the pieces do.
     pub fn reencodes_video(&self) -> bool {
         self.size != SizeLimit::Original || matches!(self.kind, OutputKind::Gif { .. })
+    }
+
+    /// The encoder `source` is re-encoded with, when a format is chosen.
+    pub fn audio_encoder(&self, source: &StreamInfo) -> Option<&'static str> {
+        self.audio_format.encoder(source)
+    }
+
+    /// Whether a track in `codec` has to be re-encoded to come out in the chosen format.
+    pub fn converts_audio(&self, codec: &str) -> bool {
+        !self.audio_format.holds(codec)
+    }
+
+    /// The bit rate for re-encoded audio whose source has `source`.
+    pub fn audio_bit_rate(&self, source: Option<u64>) -> u64 {
+        self.audio_format
+            .bit_rate(source.unwrap_or(crate::remux::DEFAULT_AUDIO_BIT_RATE))
     }
 
     /// Whether every kept audio track is re-encoded whatever the pieces do.

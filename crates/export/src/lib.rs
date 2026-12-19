@@ -2,6 +2,7 @@
 //! re-encode, verification. Writes to a temporary file, probes it, and only then renames it
 //! into place.
 
+mod audio_format;
 mod choices;
 mod error;
 mod gif;
@@ -21,6 +22,7 @@ mod timeline;
 mod transcode;
 mod verify;
 
+pub use audio_format::AudioFormat;
 pub use error::ExportError;
 pub use job::{
     AudioSpan, ExportJob, ExportRequest, ExportResult, LoudnessChange, MetadataKeep, OutputKind,

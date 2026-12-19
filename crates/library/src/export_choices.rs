@@ -15,6 +15,8 @@ pub struct ExportChoices {
     pub gif_size: u32,
     pub strip_metadata: bool,
     pub keep_subtitles: bool,
+    /// For a file with no video.
+    pub audio_format: AudioFormatChoice,
 }
 
 impl Default for ExportChoices {
@@ -28,6 +30,7 @@ impl Default for ExportChoices {
             gif_size: 480,
             strip_metadata: false,
             keep_subtitles: true,
+            audio_format: AudioFormatChoice::Same,
         }
     }
 }
@@ -50,6 +53,18 @@ pub enum ContainerChoice {
     Mp4,
     Mkv,
     Mov,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioFormatChoice {
+    /// The source's own codec.
+    #[default]
+    Same,
+    Mp3,
+    M4a,
+    Flac,
+    Wav,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,8 +7,9 @@ use media::{
 };
 
 use crate::ExportError;
+use crate::job::OutputOptions;
 use crate::placement::{Placement, next_audio_position};
-use crate::reencode::drain;
+use crate::reencode::{AudioCodec, drain};
 
 /// How long the mix waits for a track that is behind in the file before treating its
 /// missing part as silence.
@@ -57,7 +58,7 @@ impl MergedAudio {
         muxer: &mut Muxer,
         info: &MediaInfo,
         inputs: Vec<StreamIndex>,
-        default_bit_rate: u64,
+        options: &OutputOptions,
     ) -> Result<MergedAudio, ExportError> {
         let channels = |stream: StreamIndex| match info.stream(stream).map(|s| &s.details) {
             Some(StreamDetails::Audio(audio)) => audio.channels,
@@ -70,15 +71,18 @@ impl MergedAudio {
             .copied()
             .max_by_key(|stream| channels(*stream))
             .ok_or_else(|| ExportError::Media(media::MediaError::Unsupported("no audio".into())))?;
-        let bit_rate = inputs
+        let source_bit_rate = inputs
             .iter()
             .filter_map(|stream| info.stream(*stream)?.bit_rate)
-            .max()
-            .unwrap_or(default_bit_rate);
+            .max();
         let params = demuxer.stream_params(lead)?;
-        let global_header = muxer.needs_global_header();
-        let mut encoder = AudioEncoder::open(&params, None, bit_rate, global_header)
-            .or_else(|_| AudioEncoder::open(&params, Some("aac"), bit_rate, global_header))?;
+        let codec = AudioCodec {
+            name: info
+                .stream(lead)
+                .and_then(|stream| options.audio_encoder(stream)),
+            bit_rate: options.audio_bit_rate(source_bit_rate),
+        };
+        let mut encoder = codec.open(&params, muxer.needs_global_header())?;
         let target = encoder.target();
         let mix_target = AudioTarget {
             sample_format: "flt".into(),

@@ -1,13 +1,13 @@
-//! Whole-export options: output kind, turn, size, audio shift, loudness, metadata and
-//! subtitles. Run with `cargo test -p export -- --ignored`.
+//! Whole-export options: output kind, turn, size, audio shift, loudness, metadata,
+//! subtitles and audio format. Run with `cargo test -p export -- --ignored`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cut::{CutPlan, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
 use export::{
-    ExportRequest, ExportResult, LoudnessChange, MetadataKeep, OutputKind, OutputOptions, Segment,
-    SizeLimit, SubtitleKeep,
+    AudioFormat, ExportRequest, ExportResult, LoudnessChange, MetadataKeep, OutputKind,
+    OutputOptions, Segment, SizeLimit, SubtitleKeep,
 };
 use media::{
     AudioDecoder, AudioEdits, AudioEffects, AudioTarget, Demuxer, LoudnessMeter, Packet, Rotation,
@@ -125,6 +125,101 @@ fn audio_only_leaves_the_picture_and_subtitles_behind() {
     let info = media::probe(&out).unwrap();
     let kinds: Vec<StreamKind> = info.streams.iter().map(|stream| stream.kind).collect();
     assert_eq!(kinds, vec![StreamKind::Audio, StreamKind::Audio]);
+}
+
+/// Exports `source`'s audio from 0.5 to 1.5 s in `format`; returns the result and the output.
+fn converted(
+    source: &str,
+    out: &str,
+    kind: OutputKind,
+    format: AudioFormat,
+) -> (ExportResult, media::MediaInfo) {
+    let source = fixture(source);
+    let out = output(out);
+    let options = OutputOptions {
+        kind,
+        audio_format: format,
+        ..OutputOptions::default()
+    };
+    let result = export(
+        &source,
+        &out,
+        plan(&source, StreamKind::Audio, 0.5, 1.5),
+        options,
+    );
+    (result, media::probe(&out).unwrap())
+}
+
+fn audio_streams(info: &media::MediaInfo) -> Vec<&media::StreamInfo> {
+    info.streams_of(StreamKind::Audio).collect()
+}
+
+#[test]
+#[ignore = "needs FFmpeg with libmp3lame"]
+fn a_video_s_aac_audio_comes_out_as_mp3() {
+    let (result, info) = converted(
+        "h264_bframes.mp4",
+        "from_video.mp3",
+        OutputKind::AudioOnly,
+        AudioFormat::Mp3,
+    );
+    assert!(result.reencoded_audio);
+    let audio = audio_streams(&info);
+    assert_eq!(audio.len(), 1);
+    assert_eq!(audio[0].codec, "mp3");
+}
+
+#[test]
+#[ignore = "needs FFmpeg with libmp3lame"]
+fn an_mp3_kept_as_mp3_is_copied() {
+    let (result, info) = converted(
+        "song.mp3",
+        "copied.mp3",
+        OutputKind::Video,
+        AudioFormat::Mp3,
+    );
+    assert!(!result.reencoded_audio);
+    assert_eq!(audio_streams(&info)[0].codec, "mp3");
+}
+
+#[test]
+#[ignore = "needs FFmpeg with libmp3lame"]
+fn surround_sound_is_mixed_down_to_stereo_mp3() {
+    let (_, info) = converted(
+        "surround.m4a",
+        "stereo.mp3",
+        OutputKind::Video,
+        AudioFormat::Mp3,
+    );
+    let audio = audio_streams(&info);
+    assert_eq!(audio[0].codec, "mp3");
+    let Some(media::StreamDetails::Audio(details)) = audio.first().map(|s| &s.details) else {
+        panic!("no audio details");
+    };
+    assert_eq!(details.channels, 2);
+}
+
+#[test]
+#[ignore]
+fn each_audio_format_comes_out_in_its_codec() {
+    for (format, out, codec) in [
+        (AudioFormat::M4a, "from_mp3.m4a", "aac"),
+        (AudioFormat::Flac, "from_mp3.flac", "flac"),
+        (AudioFormat::Wav, "from_mp3.wav", "pcm_s16le"),
+    ] {
+        let (result, info) = converted("song.mp3", out, OutputKind::Video, format);
+        assert!(result.reencoded_audio, "{out}");
+        let audio = audio_streams(&info);
+        assert_eq!(audio.len(), 1, "{out}");
+        assert_eq!(audio[0].codec, codec, "{out}");
+    }
+}
+
+#[test]
+#[ignore]
+fn a_24_bit_flac_keeps_its_depth_as_wav() {
+    let (_, info) = converted("deep.flac", "deep.wav", OutputKind::Video, AudioFormat::Wav);
+    assert_eq!(audio_streams(&info)[0].codec, "pcm_s24le");
 }
 
 #[test]
