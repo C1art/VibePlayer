@@ -498,9 +498,7 @@ impl eframe::App for VibePlayerApp {
             // Wakes an idle window now and then so the daily re-check can run.
             ctx.request_repaint_after(Duration::from_secs(3600));
         }
-        if self.osd.paint(ui, area) {
-            ctx.request_repaint_after(Duration::from_millis(30));
-        }
+        self.osd.paint(ui, area);
         let hide_cursor = self.session.is_some()
             && self.editor.is_none()
             && !self.help_open
