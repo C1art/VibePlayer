@@ -19,6 +19,9 @@ pub(crate) fn wanted(
     options: &OutputOptions,
 ) -> bool {
     match stream.kind {
+        // No format can be told about a codec FFmpeg doesn't know, such as the spatial audio
+        // some phones record next to the ordinary track.
+        StreamKind::Video | StreamKind::Audio if stream.codec == "none" => false,
         _ if matches!(options.kind, OutputKind::Gif { .. }) => stream.index == cut_on,
         StreamKind::Video => options.kind != OutputKind::AudioOnly || is_attached_picture(stream),
         StreamKind::Audio => !audio.get(stream.index).is_removed(),

@@ -41,7 +41,7 @@ impl MergedAudio {
     pub fn inputs(info: &MediaInfo, audio: &AudioEdits) -> Vec<StreamIndex> {
         let kept: Vec<StreamIndex> = info
             .streams_of(StreamKind::Audio)
-            .filter(|stream| !audio.get(stream.index).is_removed())
+            .filter(|stream| !audio.get(stream.index).is_removed() && stream.codec != "none")
             .map(|stream| stream.index)
             .collect();
         if audio.output == media::TrackOutput::Merged && kept.len() > 1 {

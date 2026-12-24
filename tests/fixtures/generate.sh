@@ -98,6 +98,12 @@ ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=2" \
   -map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p \
   -c:a ac3 -b:a 192k two_surround.mkv
 
+# The container and the video disagree on the shape of the pixels, as in many DVD rips.
+ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=1" -vf setsar=12/11 \
+  -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p one_shape.mp4
+ff -i one_shape.mp4 -c copy -aspect 160:67 pixel_shapes.mkv
+rm one_shape.mp4
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 

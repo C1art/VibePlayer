@@ -242,7 +242,13 @@ pub(crate) fn remux(
             .collect();
         muxer.set_chapters(&timeline::chapters(&info.chapters, &timed))?;
     }
-    muxer.write_header()?;
+    muxer.write_header().map_err(|error| match error {
+        media::MediaError::Unsupported(_) if extension != "mkv" => ExportError::Container {
+            format: extension.to_owned(),
+            tracks: describe_tracks(&info, &outputs),
+        },
+        other => other.into(),
+    })?;
     for output in outputs.iter_mut().flatten() {
         match output {
             Output::Copy {
@@ -333,6 +339,9 @@ pub(crate) fn remux(
     let reencoded_frames = writer.reencoded_frames();
     let muxer = writer.finish()?;
     let streams_with_packets = muxer.streams_with_packets();
+    if streams_with_packets == 0 {
+        return Err(ExportError::Empty);
+    }
     // Stopping here keeps a cancel from being outlasted by the trailer and verification.
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
@@ -349,6 +358,30 @@ pub(crate) fn remux(
         video_encoder: transcode.map(|(_, name)| name),
         left_out_subtitles,
     })
+}
+
+/// What the output holds, e.g. `VP9 video and OPUS audio`.
+fn describe_tracks(info: &media::MediaInfo, outputs: &[Option<Output>]) -> String {
+    let mut tracks: Vec<String> = info
+        .streams
+        .iter()
+        .zip(outputs)
+        .filter_map(|(stream, output)| match (output.as_ref()?, stream.kind) {
+            (Output::Transcode(_), _) => Some("re-encoded video".to_owned()),
+            (Output::Copy { .. }, StreamKind::Video) => {
+                Some(format!("{} video", stream.codec.to_uppercase()))
+            }
+            (Output::Copy { .. }, StreamKind::Audio) => {
+                Some(format!("{} audio", stream.codec.to_uppercase()))
+            }
+            _ => None,
+        })
+        .collect();
+    tracks.dedup();
+    if tracks.is_empty() {
+        return "these tracks".to_owned();
+    }
+    tracks.join(" and ")
 }
 
 fn subtitle_outputs(streams: &[StreamInfo], outputs: &[Option<Output>]) -> Vec<SubtitleOutput> {

@@ -151,9 +151,15 @@ impl InputContext {
             StreamKind::Subtitle => sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE,
             StreamKind::Other => return None,
         };
-        // SAFETY: the context is valid; we pass no decoder out-pointer.
-        let index = unsafe {
-            sys::av_find_best_stream(self.ptr.as_ptr(), media_type, -1, -1, ptr::null_mut(), 0)
+        let find = |decoder: *mut *const sys::AVCodec| {
+            // SAFETY: the context is valid; the out-pointer is null or writable.
+            unsafe { sys::av_find_best_stream(self.ptr.as_ptr(), media_type, -1, -1, decoder, 0) }
+        };
+        // Asking for a decoder passes over tracks that have none, unless that is all there is.
+        let mut decoder = ptr::null();
+        let index = match find(&mut decoder) {
+            sys::AVERROR_DECODER_NOT_FOUND => find(ptr::null_mut()),
+            found => found,
         };
         let index = StreamIndex(usize::try_from(index).ok()?);
         let stream = self.stream(index)?;

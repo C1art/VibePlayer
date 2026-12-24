@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crossbeam::channel::{self, Receiver, SendTimeoutError, Sender};
 use cut::{StreamIndex, Ticks, Timebase};
-use media::{Demuxer, MediaInfo, Packet, StreamKind, SubtitleDecoder, VideoOptions};
+use media::{Demuxer, MediaInfo, Packet, StreamDetails, StreamKind, SubtitleDecoder, VideoOptions};
 
 use crate::continuity::Continuity;
 use crate::messages::{
@@ -88,9 +88,13 @@ fn run(setup: ReaderSetup) {
         .streams_of(StreamKind::Subtitle)
         .find(|s| s.is_default)
         .map(|s| s.index);
-    let video_size = info
-        .video()
-        .map_or((1920, 1080), |(_, video)| (video.width, video.height));
+    let video_size = match video_stream.and_then(|stream| info.stream(stream)) {
+        Some(stream) => match &stream.details {
+            StreamDetails::Video(video) => (video.width, video.height),
+            _ => (1920, 1080),
+        },
+        None => (1920, 1080),
+    };
     let continuity = demuxer.timestamps_may_jump().then(Continuity::default);
     let mut reader = Reader {
         demuxer,

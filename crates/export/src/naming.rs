@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-/// `clip.mp4` → `clip (trim).mp4`, next to the source.
 /// `video (trim).ext` in `folder`, or next to the source when there is none.
 pub fn suggested_output(source: &Path, folder: Option<&Path>) -> PathBuf {
     let stem = source

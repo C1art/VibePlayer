@@ -176,6 +176,50 @@ fn the_source_is_never_overwritten() {
     assert!(matches!(result, Err(ExportError::WouldOverwriteSource(_))));
 }
 
+#[test]
+#[ignore]
+fn the_containers_pixel_shape_wins_over_the_codecs() {
+    let source = fixture("pixel_shapes.mkv");
+    let out = output("pixel_shapes.mp4");
+    let changes = AudioEdits::default();
+    export(&source, &out, plan(&source, 0.0, 0.9), changes).unwrap();
+    let shape = |path: &std::path::Path| {
+        let info = media::probe(path).unwrap();
+        info.video().unwrap().1.sample_aspect_ratio
+    };
+    assert_eq!(shape(&out), shape(&source));
+}
+
+/// No format takes a track in a codec nothing knows, such as a phone's spatial audio.
+#[test]
+#[ignore]
+fn a_track_in_an_unknown_codec_is_left_out() {
+    let mut bytes = std::fs::read(fixture("h264_bframes.mp4")).unwrap();
+    for label in [b"mp4a", b"esds"] {
+        let at = bytes.windows(4).rposition(|found| found == label).unwrap();
+        bytes[at..at + 4].copy_from_slice(b"zzzz");
+    }
+    let source = output("unknown_audio.mp4");
+    std::fs::write(&source, bytes).unwrap();
+    let out = output("known.mp4");
+    let changes = AudioEdits::default();
+    export(&source, &out, plan(&source, 0.0, 1.0), changes).unwrap();
+    assert_eq!(media::probe(&out).unwrap().streams.len(), 1);
+}
+
+#[test]
+#[ignore]
+fn a_format_that_cannot_hold_the_tracks_says_so() {
+    let source = fixture("hevc_open_gop.mkv");
+    let out = output("opus.mov");
+    let changes = AudioEdits::default();
+    let error = export(&source, &out, plan(&source, 0.5, 1.8), changes).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "MOV files can't hold HEVC video and OPUS audio. Try MKV."
+    );
+}
+
 /// MP4 drops tracks nothing was written to, which must not fail the export.
 #[test]
 #[ignore]

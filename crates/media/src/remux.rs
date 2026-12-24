@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use cut::{StreamIndex, Timebase};
+use cut::{StreamIndex, Ticks, Timebase};
 
 use crate::ffi::{CodecContext, OutputContext, Packet, Received, StreamParams};
 use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, Rotation, VideoTranscoder};
@@ -9,8 +9,8 @@ use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, Rotation, Vid
 /// Writes a new file from copied and re-encoded streams.
 pub struct Muxer {
     output: OutputContext,
-    /// The output streams something was written to.
-    written: BTreeSet<StreamIndex>,
+    /// The output streams something was written to, and when each one's last packet is decoded.
+    written: BTreeMap<StreamIndex, Option<Ticks>>,
 }
 
 impl Muxer {
@@ -19,7 +19,7 @@ impl Muxer {
         crate::init();
         Ok(Muxer {
             output: OutputContext::create(path, None)?,
-            written: BTreeSet::new(),
+            written: BTreeMap::new(),
         })
     }
 
@@ -96,10 +96,28 @@ impl Muxer {
         self.output.stream_timebase(stream)
     }
 
-    /// Writes a packet whose stream index and timestamps are already in output terms.
+    /// Writes a packet whose stream index and timestamps are already in output terms. One
+    /// stamped before the last (damaged files, and some formats just after a seek) moves up to
+    /// it: a muxer would refuse the whole file.
     pub fn write(&mut self, packet: &mut Packet) -> Result<(), MediaError> {
-        self.written.insert(packet.stream_index());
-        self.output.write_packet(packet)
+        let step = Ticks(i64::from(!self.output.allows_equal_dts()));
+        let stream = packet.stream_index();
+        let last = self.written.get(&stream).copied().flatten();
+        if let (Some(last), Some(dts)) = (last, packet.dts())
+            && dts < last + step
+        {
+            packet.set_timestamps(packet.pts(), Some(last + step));
+        }
+        if let (Some(pts), Some(dts)) = (packet.pts(), packet.dts())
+            && pts < dts
+        {
+            packet.set_timestamps(Some(dts), Some(dts));
+        }
+        let dts = packet.dts().or(last);
+        if self.output.write_packet(packet)? {
+            self.written.insert(stream, dts);
+        }
+        Ok(())
     }
 
     /// How many streams have packets. MP4 leaves tracks without any out of the file.
