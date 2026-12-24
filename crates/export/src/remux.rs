@@ -1,6 +1,7 @@
 //! Writes the kept pieces of the source, back to back, into one file: streams copied where
 //! they can be, audio re-encoded where edits or joins need it.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -110,12 +111,24 @@ pub(crate) fn remux(
     let mut left_out_subtitles = 0;
     let merged_inputs = MergedAudio::inputs(&info, audio);
     let mut merged: Option<MergedAudio> = None;
+    // Measuring reads as much of the source as a copy does; next to a video re-encode it is quick.
+    let measuring = match options.loudness {
+        LoudnessChange::Normalize if transcoded => 0.1,
+        LoudnessChange::Normalize => 0.5,
+        _ => 0.0,
+    };
+    let tracks = (info.streams_of(StreamKind::Audio))
+        .filter(|stream| wanted(stream, first.stream, audio, options))
+        .count();
+    let measured = Cell::new(0);
     let gain = |stream: StreamIndex| -> Result<Decibels, ExportError> {
-        if options.loudness == LoudnessChange::Normalize {
-            normalizing_gain(source, stream, segments, cancel)
-        } else {
-            Ok(Decibels(0))
+        if options.loudness != LoudnessChange::Normalize {
+            return Ok(Decibels(0));
         }
+        let before = measured.replace(measured.get() + 1) as f32;
+        normalizing_gain(source, stream, segments, cancel, &|fraction| {
+            progress(measuring * (before + fraction) / tracks.max(1) as f32);
+        })
     };
     let reencodes = |stream: &StreamInfo| {
         joined
@@ -330,7 +343,8 @@ pub(crate) fn remux(
             levels: &segment.levels,
         };
         let report = |fraction: f32| {
-            progress(((done.0 as f64 + f64::from(fraction) * duration.0 as f64) / total) as f32);
+            let written = (done.0 as f64 + f64::from(fraction) * duration.0 as f64) / total;
+            progress(measuring + (1.0 - measuring) * written as f32);
         };
         writer.write_piece(&piece, number + 1 < pieces.len(), &report)?;
         done = done + *duration;

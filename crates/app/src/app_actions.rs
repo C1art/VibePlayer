@@ -235,7 +235,7 @@ impl VibePlayerApp {
         if allow_none {
             choices.push(None);
         }
-        if choices.len() < 2 && !(allow_none && choices.len() == 2) {
+        if choices.len() < 2 {
             return None;
         }
         let at = choices.iter().position(|c| *c == current).unwrap_or(0);
