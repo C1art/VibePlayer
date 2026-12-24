@@ -117,7 +117,7 @@ fn run(setup: ReaderSetup) {
     reader.select_subtitle(subtitle_stream);
     reader.apply_selection();
     let opened = Opened {
-        info: reader.info.clone(),
+        info: Arc::new(reader.info.clone()),
         video: reader.video.streams.first().copied(),
         audio,
         subtitle: reader.subtitle.as_ref().map(|(stream, _)| *stream),

@@ -275,7 +275,7 @@ impl Player {
         self.queued_steps_back = remaining;
     }
 
-    fn has_video(&self) -> bool {
+    pub fn has_video(&self) -> bool {
         self.opened().is_some_and(|o| o.video.is_some())
     }
 

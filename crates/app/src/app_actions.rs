@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use cut::Ticks;
+use cut::{StreamIndex, Ticks};
 use eframe::egui;
 use media::StreamKind;
 use playback::{AudioSelection, SeekMode};
@@ -200,6 +200,46 @@ impl VibePlayerApp {
             session.player.set_speed(speed);
             self.osd.show(format!("Speed {}×", format_speed(speed)));
         }
+    }
+
+    /// After all tracks mixed comes each track on its own, then all again.
+    pub(crate) fn next_audio(&self) -> Option<AudioSelection> {
+        let opened = self.session.as_ref()?.player.opened()?;
+        let choices: Vec<AudioSelection> = std::iter::once(AudioSelection::All)
+            .chain(
+                opened
+                    .info
+                    .streams_of(media::StreamKind::Audio)
+                    .map(|stream| AudioSelection::Track(stream.index)),
+            )
+            .collect();
+        if choices.len() < 3 {
+            return None;
+        }
+        let at = choices.iter().position(|c| Some(*c) == opened.audio)?;
+        Some(choices[(at + 1) % choices.len()])
+    }
+
+    pub(crate) fn cycle_stream(
+        &self,
+        kind: media::StreamKind,
+        current: Option<StreamIndex>,
+        allow_none: bool,
+    ) -> Option<Option<StreamIndex>> {
+        let opened = self.session.as_ref()?.player.opened()?;
+        let mut choices: Vec<Option<StreamIndex>> = opened
+            .info
+            .streams_of(kind)
+            .map(|s| Some(s.index))
+            .collect();
+        if allow_none {
+            choices.push(None);
+        }
+        if choices.len() < 2 && !(allow_none && choices.len() == 2) {
+            return None;
+        }
+        let at = choices.iter().position(|c| *c == current).unwrap_or(0);
+        Some(choices[(at + 1) % choices.len()])
     }
 }
 

@@ -1,30 +1,24 @@
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use crossbeam::channel::Receiver;
 use std::time::{Duration, Instant};
 
-use cut::{StreamIndex, Ticks};
-use eframe::egui::{self, Color32, CursorIcon, Rect, Sense};
+use eframe::egui::{self, Color32, CursorIcon};
 use library::{History, Saver, Settings, Store, log};
 use media::{HardwareDecoding, Speed, VideoOptions};
-use playback::{AudioSelection, LoadState, PlayerOptions};
+use playback::{LoadState, PlayerOptions};
 
 use crate::actions::Action;
-use crate::controls::{self, ControlsState};
-use crate::editor::{self, Editor};
-use crate::info_panel::{self, PlaybackStats};
-use crate::os::{MediaControls, NowPlaying, PendingDialog, Taskbar, TaskbarState};
+use crate::editor::Editor;
+use crate::os::{MediaControls, PendingDialog, StayAwake, Taskbar};
 use crate::osd::Osd;
 use crate::session::Session;
 use crate::subtitles::SubtitleOverlay;
 use crate::window_state::WindowTracker;
-use crate::{chapters, diagnostics, shortcut_help, shortcuts, theme, video_view, welcome};
+use crate::{diagnostics, shortcut_help, shortcuts, theme, video_view, welcome};
 
 /// Controls hide after the pointer rests this long during playback.
 const CONTROLS_IDLE: Duration = Duration::from_millis(2200);
-/// Keyframe seeks while dragging the seek bar are sent at most this often.
-const SCRUB_INTERVAL: Duration = Duration::from_millis(60);
 
 pub struct VibePlayerApp {
     pub(crate) saver: Option<Saver>,
@@ -41,22 +35,23 @@ pub struct VibePlayerApp {
     pub(crate) settings_open: bool,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) high_bit_depth: Option<bool>,
-    render_state: Option<eframe::egui_wgpu::RenderState>,
+    pub(crate) render_state: Option<eframe::egui_wgpu::RenderState>,
     pub(crate) last_activity: Instant,
     pub(crate) last_scrub: Option<Instant>,
-    pending_scrub: Option<Action>,
+    pub(crate) pending_scrub: Option<Action>,
     /// Playback was paused for a playhead drag and resumes when it is let go.
-    resume_after_scrub: bool,
+    pub(crate) resume_after_scrub: bool,
     pub(crate) scroll_accumulator: f32,
     pub(crate) subtitles: SubtitleOverlay,
     pub(crate) open_dialog: Option<PendingDialog>,
     /// Choosing the folder exports or snapshots go to, from the settings.
-    folder_dialog: Option<(crate::settings_window::FolderKind, PendingDialog)>,
+    pub(crate) folder_dialog: Option<(crate::settings_window::FolderKind, PendingDialog)>,
     pub(crate) snapshots: crate::snapshot::Snapshots,
     /// The turn the renderer was last given for the editor's preview.
-    applied_turn: media::Rotation,
+    pub(crate) applied_turn: media::Rotation,
     pub(crate) media_controls: MediaControls,
-    taskbar: Taskbar,
+    pub(crate) taskbar: Taskbar,
+    pub(crate) awake: StayAwake,
     /// How decoded pictures can stay on the renderer's GPU, where supported.
     gpu_sharing: Option<media::GpuSharing>,
     pub(crate) fullscreen: bool,
@@ -118,6 +113,7 @@ impl VibePlayerApp {
                 .wgpu_render_state
                 .as_ref()
                 .and_then(|state| render::gpu_sharing(&state.device)),
+            awake: StayAwake::No,
             fullscreen: false,
             editor: None,
             instance_requests,
@@ -219,125 +215,13 @@ impl VibePlayerApp {
         }
     }
 
-    fn poll_session(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: Instant) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        if let Some(render_state) = frame.wgpu_render_state() {
-            video_view::follow_display(render_state);
-        }
-        let update = session.player.update(now);
-        session.log.observe(&session.player);
-        if update.frame_changed
-            && let (Some(render_state), Some(video)) =
-                (frame.wgpu_render_state(), session.player.current_frame())
-        {
-            video_view::upload(render_state, video);
-        }
-        if session.poll_thumbnails() | session.poll_cover(ctx) {
-            ctx.request_repaint();
-        }
-        match session.player.state() {
-            LoadState::Failed(error) => {
-                log::error(format!(
-                    "couldn't open {}: {error}",
-                    session.player.path().display()
-                ));
-                self.error = Some(format!("Couldn't open {}: {error}", session.file_name()));
-                self.session = None;
-                if let Some(render_state) = frame.wgpu_render_state() {
-                    video_view::clear(render_state);
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title("VibePlayer".into()));
-                return;
-            }
-            LoadState::Ready(opened) if !session.title_shown => {
-                session.title_shown = true;
-                log::info(format!("opened {}", diagnostics::describe(&opened.info)));
-                session.chapters = chapters::marks(&opened.info).into();
-                // Only files that actually opened belong in Recent.
-                self.history.add_recent(session.player.path(), unix_now());
-                if let Some(saver) = &self.saver {
-                    saver.save_history(&self.history);
-                }
-                let title = format!("{} — VibePlayer", session.file_name());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-            }
-            _ => {}
-        }
-        if session.player.is_playing() || session.player.is_seeking() {
-            ctx.request_repaint();
-        } else if let Some(after) = update.repaint_after {
-            ctx.request_repaint_after(after);
-        }
-    }
-
-    fn controls_visible(&self, ctx: &egui::Context, over_controls: bool) -> bool {
+    pub(crate) fn controls_visible(&self, ctx: &egui::Context, over_controls: bool) -> bool {
         let Some(session) = &self.session else {
             return false;
         };
         let idle = self.last_activity.elapsed() > CONTROLS_IDLE;
         let menus_open = egui::Popup::is_any_open(ctx);
         !session.player.is_playing() || !idle || over_controls || menus_open
-    }
-
-    /// Lets through at most one scrub (keyframe seek) per interval. The latest one held back
-    /// is sent once the interval is up, so the picture matches where the pointer stopped.
-    /// Dragging the playhead pauses playback, which would otherwise keep moving the picture
-    /// between the drag's seeks.
-    fn hold_playback_while_scrubbing(&mut self, actions: &[Action]) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        if actions.iter().any(is_scrub) && session.player.is_playing() {
-            session.player.pause();
-            self.resume_after_scrub = true;
-        }
-    }
-
-    /// Plays on once the playhead is let go, after its final seek.
-    fn resume_after_scrubbing(&mut self, ctx: &egui::Context, now: Instant) {
-        if !self.resume_after_scrub || ctx.input(|input| input.pointer.any_down()) {
-            return;
-        }
-        self.resume_after_scrub = false;
-        if let Some(session) = &mut self.session {
-            session.player.play(now);
-        }
-    }
-
-    fn handle_scrub_throttle(
-        &mut self,
-        ctx: &egui::Context,
-        actions: &mut Vec<Action>,
-        now: Instant,
-    ) {
-        let mut latest = None;
-        actions.retain(|action| {
-            let scrub = is_scrub(action);
-            if scrub {
-                latest = Some(action.clone());
-            } else if moves_playhead(action) {
-                // A committed seek supersedes a held-back scrub.
-                self.pending_scrub = None;
-            }
-            !scrub
-        });
-        if latest.is_some() {
-            self.pending_scrub = latest;
-        }
-        if self.pending_scrub.is_none() {
-            return;
-        }
-        let wait = self.last_scrub.map_or(Duration::ZERO, |last| {
-            SCRUB_INTERVAL.saturating_sub(now - last)
-        });
-        if wait.is_zero() {
-            self.last_scrub = Some(now);
-            actions.extend(self.pending_scrub.take());
-        } else {
-            ctx.request_repaint_after(wait);
-        }
     }
 }
 
@@ -377,31 +261,7 @@ impl eframe::App for VibePlayerApp {
                 }
             }
         }
-        if let Some(dialog) = &self.open_dialog
-            && let Some(choice) = dialog.poll()
-        {
-            self.open_dialog = None;
-            if let Some(path) = choice {
-                actions.push(Action::Open(path));
-            }
-        }
-        if let Some((kind, dialog)) = &self.folder_dialog
-            && let Some(choice) = dialog.poll()
-        {
-            let kind = *kind;
-            self.folder_dialog = None;
-            if let Some(folder) = choice {
-                match kind {
-                    crate::settings_window::FolderKind::Exports => {
-                        self.settings.editor.export_folder = Some(folder);
-                    }
-                    crate::settings_window::FolderKind::Snapshots => {
-                        self.settings.snapshot_folder = Some(folder);
-                    }
-                }
-                self.save_settings();
-            }
-        }
+        self.poll_dialogs(&ctx, &mut actions);
         self.poll_snapshot();
         if self.snapshots.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -533,330 +393,6 @@ impl eframe::App for VibePlayerApp {
         log::info("closed");
         log::flush(Duration::from_secs(1));
     }
-}
-
-impl VibePlayerApp {
-    /// Gives the renderer the editor's turn, and takes it back when the editor closes.
-    fn follow_editor_turn(&mut self) {
-        let turn = self
-            .editor
-            .as_ref()
-            .map_or(media::Rotation::None, Editor::turn);
-        if turn != self.applied_turn
-            && let Some(render_state) = &self.render_state
-        {
-            video_view::set_turn(render_state, turn);
-            self.applied_turn = turn;
-        }
-    }
-
-    /// Draws the video, subtitles and controls. Returns whether the pointer is over controls.
-    fn show_player(&mut self, ui: &mut egui::Ui, area: Rect, actions: &mut Vec<Action>) -> bool {
-        let ctx = ui.ctx().clone();
-        let pointer_near_controls = ctx.pointer_hover_pos().is_some_and(|p| {
-            p.y > area.bottom() - controls::HEIGHT || p.y < area.top() + controls::TOP_HEIGHT
-        });
-        let visible = self.controls_visible(&ctx, pointer_near_controls);
-        let Some(session) = &mut self.session else {
-            return false;
-        };
-        // Only the picture takes clicks: blank parts of the panels below must not toggle play.
-        let editor_layout = self.editor.as_ref().map(|_| editor::layout(area));
-        let clickable = match editor_layout {
-            Some(layout) => layout.video,
-            None => {
-                let panel_height = if visible { controls::HEIGHT } else { 0.0 };
-                Rect::from_min_max(
-                    area.min,
-                    egui::pos2(area.right(), (area.bottom() - panel_height).max(area.top())),
-                )
-            }
-        };
-        let response = ui.interact(clickable, egui::Id::unique("video area"), Sense::click());
-        if response.double_clicked() {
-            actions.push(Action::ToggleFullscreen);
-        } else if response.clicked() {
-            actions.push(Action::TogglePlay);
-        }
-        if response.hovered() {
-            self.scroll_accumulator += wheel_notches(&ctx);
-            while self.scroll_accumulator.abs() >= 1.0 {
-                let step = self.scroll_accumulator.signum();
-                actions.push(Action::VolumeBy(5 * step as i32));
-                self.scroll_accumulator -= step;
-            }
-        }
-        let Some(opened) = session.player.opened().cloned() else {
-            paint_loading(ui, area, &session.file_name());
-            return false;
-        };
-        let full_area = area;
-        let area = editor_layout.map_or(area, |layout| layout.video);
-        // The editor's turn shows in the preview before it is exported.
-        let sideways = self.applied_turn.is_sideways();
-        let video_rect = session.player.current_frame().map(|frame| {
-            let aspect = frame.display_aspect();
-            video_view::fit(area, if sideways { 1.0 / aspect } else { aspect })
-        });
-        if let Some(rect) = video_rect {
-            video_view::paint(ui, rect);
-            if let Some(editor) = &mut self.editor {
-                editor::show_crop(ui, rect, editor);
-            }
-        } else if opened.video.is_none() {
-            paint_audio_only(ui, area, &opened.info, session.cover());
-        }
-        let subtitle = session.player.active_subtitle().cloned();
-        let inset = if visible {
-            controls::HEIGHT + 8.0
-        } else {
-            24.0
-        };
-        self.subtitles
-            .paint(ui, video_rect.unwrap_or(area), inset, subtitle.as_ref());
-        let duration = session.player.duration().unwrap_or(Ticks::ZERO);
-        let mut over = false;
-        if let Some(editor) = &mut self.editor {
-            let editor_actions = editor::show_panel(
-                ui,
-                full_area,
-                editor,
-                session.player.position(),
-                session.player.is_playing(),
-            );
-            actions.extend(editor_actions.into_iter().map(Action::Editor));
-            over = true;
-        } else if visible {
-            let state = ControlsState {
-                playing: session.player.is_playing(),
-                ended: session.player.has_ended(),
-                position: session.player.position(),
-                duration,
-                volume: session.player.volume(),
-                muted: session.player.is_muted(),
-                speed: session.player.speed(),
-                fullscreen: self.fullscreen,
-                seek_step_seconds: self.settings.seek_step_seconds,
-                info: &opened.info,
-                audio: opened.audio,
-                subtitle_stream: opened.subtitle,
-                highlight: None,
-                chapters: Rc::clone(&session.chapters),
-            };
-            let mut preview = |at: Ticks| session.thumbnail(&ctx, at);
-            over = controls::show(ui, area, &state, &mut preview, actions);
-            paint_title(ui, area, &opened.info.file_name());
-            over |= controls::top_bar(ui, area, actions);
-        }
-        if self.info_open {
-            let stats = PlaybackStats {
-                hardware_decoding: session.player.hardware_decoding(),
-                dropped_frames: session.player.dropped_frames(),
-                audio_error: session.player.audio_error().map(ToString::to_string),
-            };
-            info_panel::show(&ctx, &mut self.info_open, &opened.info, &stats);
-        }
-        over
-    }
-
-    /// After all tracks mixed comes each track on its own, then all again.
-    pub(crate) fn next_audio(&self) -> Option<AudioSelection> {
-        let opened = self.session.as_ref()?.player.opened()?;
-        let choices: Vec<AudioSelection> = std::iter::once(AudioSelection::All)
-            .chain(
-                opened
-                    .info
-                    .streams_of(media::StreamKind::Audio)
-                    .map(|stream| AudioSelection::Track(stream.index)),
-            )
-            .collect();
-        if choices.len() < 3 {
-            return None;
-        }
-        let at = choices.iter().position(|c| Some(*c) == opened.audio)?;
-        Some(choices[(at + 1) % choices.len()])
-    }
-
-    pub(crate) fn cycle_stream(
-        &self,
-        kind: media::StreamKind,
-        current: Option<StreamIndex>,
-        allow_none: bool,
-    ) -> Option<Option<StreamIndex>> {
-        let opened = self.session.as_ref()?.player.opened()?;
-        let mut choices: Vec<Option<StreamIndex>> = opened
-            .info
-            .streams_of(kind)
-            .map(|s| Some(s.index))
-            .collect();
-        if allow_none {
-            choices.push(None);
-        }
-        if choices.len() < 2 && !(allow_none && choices.len() == 2) {
-            return None;
-        }
-        let at = choices.iter().position(|c| *c == current).unwrap_or(0);
-        Some(choices[(at + 1) % choices.len()])
-    }
-
-    fn update_media_controls(&mut self) {
-        let now_playing = self.session.as_ref().and_then(|session| {
-            session.player.opened()?;
-            Some((session.file_name(), session.player.is_playing()))
-        });
-        self.media_controls
-            .update(now_playing.as_ref().map(|(title, playing)| NowPlaying {
-                title,
-                playing: *playing,
-            }));
-        let export = self
-            .editor
-            .as_ref()
-            .filter(|editor| editor.is_exporting())
-            .map(Editor::export_fraction);
-        self.taskbar.update(TaskbarState {
-            playing: now_playing.map(|(_, playing)| playing),
-            progress: export.or(self.updates.download_progress()),
-        });
-    }
-}
-
-fn paint_loading(ui: &egui::Ui, area: Rect, name: &str) {
-    ui.painter().text(
-        area.center(),
-        egui::Align2::CENTER_CENTER,
-        format!("Opening {name}…"),
-        egui::FontId::proportional(16.0),
-        style::TEXT_DIM,
-    );
-}
-
-/// An audio file: its cover art (or a music note) with the title and artist from its tags.
-fn paint_audio_only(
-    ui: &egui::Ui,
-    area: Rect,
-    info: &media::MediaInfo,
-    cover: Option<&egui::TextureHandle>,
-) {
-    let tag = |key: &str| {
-        info.metadata
-            .iter()
-            .find(|(name, value)| name.eq_ignore_ascii_case(key) && !value.trim().is_empty())
-            .map(|(_, value)| value.trim().to_owned())
-    };
-    let title = tag("title").unwrap_or_else(|| info.file_name());
-    let byline = [tag("artist"), tag("album")]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("  ·  ");
-    // Leaves room for the title and controls: the art sits a little above the middle.
-    let side = (area.height() * 0.45)
-        .min(area.width() * 0.6)
-        .clamp(64.0, 360.0);
-    let art = Rect::from_center_size(
-        area.center() - egui::vec2(0.0, side * 0.2 + 20.0),
-        egui::vec2(side, side),
-    );
-    let painter = ui.painter();
-    match cover {
-        Some(cover) => {
-            let [width, height] = cover.size();
-            let fitted = video_view::fit(art, width as f32 / height.max(1) as f32);
-            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            painter.add(
-                egui::epaint::RectShape::filled(fitted, 10.0, Color32::WHITE)
-                    .with_texture(cover.id(), uv),
-            );
-        }
-        None => {
-            painter.rect_filled(art, 14.0, style::PANEL_RAISED);
-            crate::icons::paint(
-                painter,
-                Rect::from_center_size(art.center(), egui::vec2(side * 0.38, side * 0.38)),
-                crate::icons::Icon::Music,
-                style::accent_soft(),
-            );
-        }
-    }
-    let width = area.width() - 48.0;
-    let below = art.bottom() + 22.0;
-    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), style::TEXT, width);
-    let title_at = egui::pos2(area.center().x - title_galley.size().x / 2.0, below);
-    let title_bottom = title_at.y + title_galley.size().y;
-    painter.galley(title_at, title_galley, style::TEXT);
-    if !byline.is_empty() {
-        painter.text(
-            egui::pos2(area.center().x, title_bottom + 6.0),
-            egui::Align2::CENTER_TOP,
-            byline,
-            egui::FontId::proportional(14.5),
-            style::TEXT_DIM,
-        );
-    }
-}
-
-fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {
-    let band = Rect::from_min_max(area.min, egui::pos2(area.right(), area.top() + 70.0));
-    style::vertical_fade(
-        ui,
-        band,
-        Color32::from_black_alpha(170),
-        Color32::TRANSPARENT,
-    );
-    // Clipped short of the file buttons on the right.
-    let room = Rect::from_min_max(band.min, egui::pos2(band.right() - 190.0, band.bottom()));
-    ui.painter_at(room).text(
-        area.left_top() + egui::vec2(22.0, 20.0),
-        egui::Align2::LEFT_TOP,
-        name,
-        egui::FontId::proportional(15.5),
-        style::TEXT,
-    );
-}
-
-/// Mouse wheel movement this frame in notches; trackpads count every 40 points as one.
-fn is_scrub(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::SeekTo {
-            mode: playback::SeekMode::Keyframe,
-            ..
-        } | Action::Editor(editor::EditorAction::Seek(_, playback::SeekMode::Keyframe))
-    )
-}
-
-fn moves_playhead(action: &Action) -> bool {
-    use editor::EditorAction;
-    matches!(
-        action,
-        Action::SeekTo { .. }
-            | Action::SeekBy { .. }
-            | Action::NextChapter
-            | Action::PreviousChapter
-            | Action::StepBack
-            | Action::StepForward
-            | Action::Editor(
-                EditorAction::Seek(..) | EditorAction::StepBack | EditorAction::StepForward
-            )
-    )
-}
-
-fn wheel_notches(ctx: &egui::Context) -> f32 {
-    ctx.input(|input| {
-        input
-            .events
-            .iter()
-            .map(|event| match event {
-                egui::Event::MouseWheel { unit, delta, .. } => match unit {
-                    egui::MouseWheelUnit::Line => delta.y,
-                    egui::MouseWheelUnit::Page => delta.y * 3.0,
-                    egui::MouseWheelUnit::Point => delta.y / 40.0,
-                },
-                _ => 0.0,
-            })
-            .sum()
-    })
 }
 
 pub(crate) fn unix_now() -> u64 {

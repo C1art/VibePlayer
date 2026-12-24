@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -80,7 +81,7 @@ impl AudioSelection {
 /// The file's description and the streams chosen for playback.
 #[derive(Clone, Debug)]
 pub struct Opened {
-    pub info: MediaInfo,
+    pub info: Arc<MediaInfo>,
     pub video: Option<StreamIndex>,
     /// `None` for a file without audio.
     pub audio: Option<AudioSelection>,

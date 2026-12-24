@@ -106,7 +106,13 @@ impl Session {
         if let Some(texture) = self.textures.get(&bucket) {
             return Some(texture.clone());
         }
-        let image = thumbnails.get(at)?;
+        let Some(image) = thumbnails.get(at) else {
+            if thumbnails.is_waiting() {
+                // While paused nothing else draws the preview when it arrives.
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+            return None;
+        };
         let texture = seek_bar::texture(ctx, "thumbnail", &image);
         self.textures.insert(bucket, texture.clone());
         Some(texture)
