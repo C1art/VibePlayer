@@ -157,12 +157,9 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         |index| editor.choices.container = containers[index],
     );
     // Only sizes smaller than the picture: nothing is scaled up.
-    let short_side = editor
-        .frame_size()
-        .map_or(u32::MAX, |(width, height)| width.min(height));
     let mut sizes = vec![(SizeChoice::Original, "Original".to_owned())];
     for lines in [1080, 720, 480] {
-        if lines < short_side {
+        if editor.is_smaller(lines) {
             sizes.push((SizeChoice::Lines(lines), format!("{lines}p")));
         }
     }
@@ -170,8 +167,7 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     let labels: Vec<&str> = sizes.iter().map(|(_, label)| label.as_str()).collect();
     let picked = sizes
         .iter()
-        .position(|(size, _)| *size == editor.choices.size)
-        .or(Some(0));
+        .position(|(size, _)| *size == editor.size_choice());
     changed |= pick(ui, "Size", &labels, picked, |index| {
         editor.choices.size = sizes[index].0;
     });

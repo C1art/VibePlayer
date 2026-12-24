@@ -40,6 +40,9 @@ pub fn show(ui: &mut egui::Ui, video: Rect, editor: &mut Editor) {
     let Some((width, height)) = editor.frame_size() else {
         return;
     };
+    if !video.is_positive() {
+        return;
+    }
     let editing = editor.is_cropping();
     if editor.crop().is_none() && !editing {
         return;
@@ -70,13 +73,8 @@ pub fn show(ui: &mut egui::Ui, video: Rect, editor: &mut Editor) {
             let ratio = editor.aspect.ratio().map(|ratio| ratio as f32);
             if let Some(drag) = &mut editor.crop_drag {
                 drag.rect = reshape(drag.grab, drag.rect, delta / scale, ratio, bounds);
-                let rect = drag.rect;
-                editor.set_crop(Some(Crop {
-                    x: rect.left().round() as u32,
-                    y: rect.top().round() as u32,
-                    width: rect.width().round() as u32,
-                    height: rect.height().round() as u32,
-                }));
+                let crop = pixel_crop(drag.rect);
+                editor.set_crop(Some(crop));
             }
         }
         Some(Phase::Stop) => editor.crop_drag = None,
@@ -107,6 +105,23 @@ fn pixel_rect(crop: Crop) -> Rect {
         pos2(crop.x as f32, crop.y as f32),
         vec2(crop.width as f32, crop.height as f32),
     )
+}
+
+/// Each edge on an even pixel, where crops lie, so a dragged side never nudges the others.
+fn pixel_crop(rect: Rect) -> Crop {
+    let even = |edge: f32| (edge / 2.0).round() as u32 * 2;
+    let (x, y) = (even(rect.left()), even(rect.top()));
+    Crop {
+        x,
+        y,
+        width: even(rect.right()).saturating_sub(x),
+        height: even(rect.bottom()).saturating_sub(y),
+    }
+}
+
+/// `value` between `low` and `high`, or `low` when a small picture leaves no room between them.
+fn within(value: f32, low: f32, high: f32) -> f32 {
+    value.min(high).max(low)
 }
 
 fn shade_outside(painter: &egui::Painter, video: Rect, crop: Rect, editing: bool) {
@@ -196,13 +211,17 @@ fn reshape(grab: Grab, rect: Rect, delta: Vec2, ratio: Option<f32>, bounds: Rect
     let least = MIN_CROP_SIDE as f32;
     let mut r = rect;
     match grab.x {
-        -1 => r.min.x = (r.min.x + delta.x).clamp(bounds.left(), r.max.x - least),
-        1 => r.max.x = (r.max.x + delta.x).clamp(r.min.x + least, bounds.right()),
+        -1 => r.min.x = within(r.min.x + delta.x, bounds.left(), r.max.x - least),
+        1 => r.max.x = bounds.right().min((r.max.x + delta.x).max(r.min.x + least)),
         _ => {}
     }
     match grab.y {
-        -1 => r.min.y = (r.min.y + delta.y).clamp(bounds.top(), r.max.y - least),
-        1 => r.max.y = (r.max.y + delta.y).clamp(r.min.y + least, bounds.bottom()),
+        -1 => r.min.y = within(r.min.y + delta.y, bounds.top(), r.max.y - least),
+        1 => {
+            r.max.y = bounds
+                .bottom()
+                .min((r.max.y + delta.y).max(r.min.y + least))
+        }
         _ => {}
     }
     match ratio {
@@ -233,7 +252,7 @@ fn held_to(r: Rect, grab: Grab, ratio: f32, bounds: Rect) -> Rect {
         -1 => (end - size, end),
         1 => (start, start + size),
         _ => {
-            let from = ((start + end - size) / 2.0).clamp(low, high - size);
+            let from = within((start + end - size) / 2.0, low, high - size);
             (from, from + size)
         }
     };
@@ -259,6 +278,20 @@ mod tests {
             moved,
             Rect::from_min_size(pos2(0.0, 780.0), vec2(400.0, 300.0))
         );
+    }
+
+    #[test]
+    fn dragging_never_leaves_a_picture_smaller_than_the_smallest_crop() {
+        let bounds = Rect::from_min_size(egui::Pos2::ZERO, vec2(40.0, 12.0));
+        for grab in HANDLES {
+            for ratio in [None, Some(16.0 / 9.0), Some(9.0 / 16.0), Some(1.0)] {
+                for delta in [vec2(-50.0, -50.0), vec2(3.3, 1.7), vec2(50.0, 50.0)] {
+                    let shaped = reshape(grab, bounds, delta, ratio, bounds);
+                    let inside = bounds.expand(0.01).contains_rect(shaped);
+                    assert!(inside, "{grab:?} {ratio:?} {delta:?}: {shaped:?}");
+                }
+            }
+        }
     }
 
     #[test]

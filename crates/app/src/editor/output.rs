@@ -98,6 +98,22 @@ impl Editor {
         !self.cuts_on_audio() && (self.reencodes() || self.output_options().reencodes_video())
     }
 
+    /// Whether scaling the picture to `lines` on its shorter side makes it smaller; nothing is
+    /// scaled up.
+    pub fn is_smaller(&self, lines: u32) -> bool {
+        self.frame_size()
+            .is_none_or(|(width, height)| lines < width.min(height))
+    }
+
+    /// The size picked, kept to what this file can give: the choice carries over from others,
+    /// and scaling to the size a video already has would re-encode it for nothing.
+    pub fn size_choice(&self) -> SizeChoice {
+        match self.choices.size {
+            SizeChoice::Lines(lines) if !self.is_smaller(lines) => SizeChoice::Original,
+            other => other,
+        }
+    }
+
     pub fn output_options(&self) -> OutputOptions {
         let kind = match self.output_choice() {
             OutputChoice::Video => OutputKind::Video,
@@ -107,7 +123,7 @@ impl Editor {
                 long_side: self.choices.gif_size.max(16),
             },
         };
-        let size = match (kind, self.choices.size) {
+        let size = match (kind, self.size_choice()) {
             (OutputKind::Video, SizeChoice::Lines(lines)) if !self.audio_only => {
                 SizeLimit::ShortSide(lines)
             }
