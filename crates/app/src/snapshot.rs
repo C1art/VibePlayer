@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use crossbeam::channel::{self, Receiver};
+use crossbeam::channel::{self, Receiver, TryRecvError};
 use cut::{Crop, Ticks};
 use media::{Rotation, ThumbnailExtractor};
 
@@ -40,7 +40,11 @@ impl Snapshots {
 
     /// The saved file, or why it couldn't be saved, once the worker is done.
     pub fn poll(&mut self) -> Option<Result<PathBuf, String>> {
-        let result = self.pending.as_ref()?.try_recv().ok()?;
+        let result = match self.pending.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("the worker stopped".to_owned()),
+        };
         self.pending = None;
         Some(result)
     }

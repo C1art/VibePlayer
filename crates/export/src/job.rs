@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use crossbeam::channel::{self, Receiver};
+use crossbeam::channel::{self, Receiver, TryRecvError};
 use cut::{Crop, CutPlan, StreamIndex, Ticks, VideoQuality};
 
 use media::{AudioEdits, Rotation, Speed, StreamInfo};
@@ -244,13 +244,17 @@ impl ExportJob {
 
     /// The latest progress, or the result once finished.
     pub fn poll(&mut self) -> Option<Result<ExportResult, ExportError>> {
-        while let Ok(update) = self.progress.try_recv() {
-            match update {
-                Progress::Working(fraction) => self.fraction = fraction,
-                Progress::Done(result) => return Some(result),
+        loop {
+            match self.progress.try_recv() {
+                Ok(Progress::Working(fraction)) => self.fraction = fraction,
+                Ok(Progress::Done(result)) => return Some(result),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    let stopped = std::io::Error::other("the export stopped unexpectedly");
+                    return Some(Err(ExportError::Io(stopped)));
+                }
             }
         }
-        None
     }
 
     pub fn fraction(&self) -> f32 {
