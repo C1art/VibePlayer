@@ -196,10 +196,11 @@ fn split_row(ui: &mut egui::Ui, what: &str, split: &mut KeyBinding) -> bool {
             matches!(
                 event,
                 egui::Event::Key {
+                    key,
                     pressed: true,
                     repeat: false,
                     ..
-                }
+                } if !is_modifier(*key)
             )
         })?;
         match input.events.remove(index) {
@@ -225,6 +226,21 @@ fn split_row(ui: &mut egui::Ui, what: &str, split: &mut KeyBinding) -> bool {
         None => {}
     }
     false
+}
+
+/// Ctrl, Shift and the like arrive as keys of their own, before the key they go with.
+fn is_modifier(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
 }
 
 /// The keys of a changeable shortcut.
