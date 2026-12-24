@@ -6,8 +6,8 @@ use std::mem;
 use cut::{Ticks, Timebase};
 
 use crate::ffi::{
-    CodecContext, FilterGraph, FilterMedia, Frame, HwDevice, Packet, Received, StreamParams,
-    is_rgb_format, picture_args, pixel_format_name,
+    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, HwDevice, Packet, Received,
+    StreamParams, is_rgb_format, picture_args, pixel_format_name,
 };
 use crate::gpu::GpuPicture;
 use crate::replay::ReplayBuffer;
@@ -19,6 +19,9 @@ const EIGHT_BIT_FORMATS: &str = "nv12|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|
 const HIGH_BIT_FORMATS: &str = "nv12|p010le|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|yuvj444p|\
 yuv420p10le|yuv422p10le|\
 yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le";
+
+/// 25 frames a second, for a stream that says nothing at all about time.
+const DEFAULT_FRAME_STEP: Ticks = Ticks(40_000);
 
 struct ActiveFilter {
     graph: FilterGraph,
@@ -54,6 +57,8 @@ pub struct VideoDecoder {
     replay: ReplayBuffer,
     /// The last frame given out, in stream ticks.
     last_output: Option<Ticks>,
+    /// How long the last frame that said so lasts, in stream ticks.
+    frame_step: Ticks,
     /// After a fallback replays the GOP: frames up to here were given out already.
     skip_through: Option<Ticks>,
     /// The end of the stream was sent, so a decoder taking over must be drained too.
@@ -66,6 +71,7 @@ impl VideoDecoder {
     pub fn new(params: StreamParams, options: VideoOptions) -> Result<VideoDecoder, MediaError> {
         let codec = open_codec(&params, options)?;
         let view = params.view();
+        let timebase = params.timebase();
         Ok(VideoDecoder {
             stream_color: view.color(),
             stream_interlaced: view.is_interlaced(),
@@ -84,6 +90,7 @@ impl VideoDecoder {
             #[cfg(windows)]
             sharing: shared::Sharing::default(),
             last_output: None,
+            frame_step: DEFAULT_FRAME_STEP.rescale(Timebase::MICROS, timebase),
             end_sent: false,
             skip_through: None,
         })
@@ -187,7 +194,15 @@ impl VideoDecoder {
     /// Forgets buffered frames, e.g. after a seek.
     pub fn flush(&mut self) {
         self.codec.flush();
-        self.filter = None;
+        // A graph that only hands pictures on has nothing to forget; making one takes longer
+        // than many a seek.
+        self.filter = self.filter.take().filter(|_| !self.filter_drained);
+        if let Some(filter) = &mut self.filter
+            && (filter.key.deinterlace
+                || !matches!(filter.graph.pull(&mut self.filtered), Ok(Received::Again)))
+        {
+            self.filter = None;
+        }
         self.retiring = None;
         self.filter_drained = false;
         self.replay.clear();
@@ -303,8 +318,24 @@ impl VideoDecoder {
         layout: PlaneLayout,
         gpu: Option<GpuPicture>,
     ) -> Option<VideoFrame> {
-        let pts = frame.filtered_pts().unwrap_or(Ticks::ZERO);
-        let stream_pts = pts.rescale(timebase, self.params.timebase());
+        let stream_timebase = self.params.timebase();
+        let step = match frame.duration().rescale(timebase, stream_timebase) {
+            Ticks(0) => self.frame_step,
+            duration => duration,
+        };
+        // Raw streams have no timestamps, and the last frames of AVI and MPEG files lose
+        // theirs: those follow on from the frame before.
+        let (stream_pts, pts) = match (frame.filtered_pts(), self.last_output) {
+            (Some(pts), _) => (
+                pts.rescale(timebase, stream_timebase),
+                pts.rescale(timebase, Timebase::MICROS),
+            ),
+            (None, last) => {
+                let pts = last.map_or(Ticks::ZERO, |last| last + step);
+                (pts, pts.rescale(stream_timebase, Timebase::MICROS))
+            }
+        };
+        self.frame_step = step;
         if self.skip_through.is_some_and(|shown| stream_pts <= shown) {
             return None;
         }
@@ -317,7 +348,7 @@ impl VideoDecoder {
             color.range = ColorRange::Full;
         }
         Some(VideoFrame {
-            pts: pts.rescale(timebase, Timebase::MICROS),
+            pts,
             stream_pts,
             duration: frame.duration().rescale(timebase, Timebase::MICROS),
             layout,
@@ -350,14 +381,14 @@ fn open_codec(params: &StreamParams, options: VideoOptions) -> Result<CodecConte
         for &device in HwDevice::preferred() {
             // The index is DXGI's; DXVA2 numbers its adapters differently.
             let adapter = adapter.filter(|_| device == HwDevice::D3d11va);
-            if let Ok(codec) = CodecContext::decoder_on(params, Some(device), adapter)
+            if let Ok(codec) = CodecContext::decoder_on(params, device, adapter)
                 && codec.is_hardware()
             {
                 return Ok(codec);
             }
         }
     }
-    CodecContext::decoder(params, None)
+    CodecContext::decoder(params, DecoderThreads::Frames)
 }
 
 fn build_filter(
@@ -382,11 +413,15 @@ fn build_filter(
     } else {
         ""
     };
-    let graph = FilterGraph::new(
-        FilterMedia::Video,
-        &picture_args(source, timebase)?,
-        &format!("{deinterlace}{from_rgb}format=pix_fmts={formats}"),
-    )?;
+    let args = picture_args(source, timebase)?;
+    let description = format!("{deinterlace}{from_rgb}format=pix_fmts={formats}");
+    let unchanged =
+        pixel_format_name(key.format).is_some_and(|name| formats.split('|').any(|f| f == name));
+    let graph = if unchanged && !key.deinterlace {
+        FilterGraph::passing_through(&args, &description)?
+    } else {
+        FilterGraph::new(FilterMedia::Video, &args, &description)?
+    };
     Ok(ActiveFilter {
         output_timebase: graph.sink_timebase().unwrap_or(timebase),
         graph,

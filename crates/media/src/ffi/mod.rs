@@ -2,6 +2,7 @@
 
 mod audio_encoder;
 mod codec;
+mod codec_params;
 mod color;
 #[cfg(windows)]
 mod d3d11;
@@ -22,13 +23,14 @@ use ffmpeg_sys_next as sys;
 
 use crate::MediaError;
 
-pub use codec::{CodecContext, HwDevice, Received};
+pub use codec::{CodecContext, DecoderThreads, HwDevice, Received};
+pub use codec_params::CodecParams;
 #[cfg(windows)]
 pub use d3d11::{SurfacePool, adapter_index};
 pub(crate) use filter::picture_args;
 pub use filter::{FilterGraph, FilterMedia};
 pub use frame::{Frame, MasteringLuminance};
-pub use input::{CodecParams, Discard, InputContext, StreamRef};
+pub use input::{Discard, InputContext, StreamRef};
 pub use output::{ChapterSpec, OutputContext};
 pub use packet::Packet;
 pub use params::StreamParams;

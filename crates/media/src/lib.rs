@@ -2,6 +2,7 @@
 
 mod audio;
 mod audio_edits;
+mod audio_target;
 mod color;
 mod cover_art;
 mod demux;
@@ -27,10 +28,9 @@ mod transcode;
 mod video;
 mod video_frame;
 
-pub use audio::{
-    AudioDecoder, AudioEffects, AudioFrame, AudioTarget, Decibels, Equalizer, LevelSpan, Speed,
-};
+pub use audio::{AudioDecoder, AudioEffects, AudioFrame, Decibels, Equalizer, LevelSpan, Speed};
 pub use audio_edits::{AudioEdits, Sound, TrackEdit, TrackKeep, TrackOutput};
+pub use audio_target::AudioTarget;
 pub use color::{ColorInfo, ColorRange, Matrix, Primaries, Transfer};
 pub use cover_art::cover_art;
 pub use demux::Demuxer;

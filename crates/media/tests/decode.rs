@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cut::{Ticks, Timebase};
+use cut::{StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEffects, AudioTarget, Demuxer, HardwareDecoding, Packet, Rotation, Speed,
     StreamDetails, StreamKind, SubtitleContent, SubtitleDecoder, ThumbnailExtractor, Transfer,
@@ -216,6 +216,44 @@ fn thumbnails_are_scaled_to_the_requested_width() {
     let image = extractor.extract(Ticks(1_000_000)).unwrap().unwrap();
     assert_eq!((image.width, image.height), (160, 90));
     assert_eq!(image.pixels.len(), 160 * 90 * 4);
+}
+
+#[test]
+#[ignore]
+fn a_stream_without_timestamps_plays_at_its_frame_rate_and_starts_over() {
+    let frames = decode_video("raw.h264", SOFTWARE);
+    assert_eq!(frames.len(), 100);
+    assert!(
+        frames
+            .windows(2)
+            .all(|pair| pair[1].pts - pair[0].pts == Ticks(40_000))
+    );
+
+    let mut demuxer = Demuxer::open(&fixture("raw.h264")).unwrap();
+    let mut packet = Packet::new().unwrap();
+    while demuxer.read(&mut packet).unwrap() {}
+    demuxer.seek_stream(StreamIndex(0), Ticks(0)).unwrap();
+    assert!(demuxer.read(&mut packet).unwrap() && packet.is_keyframe());
+}
+
+#[test]
+#[ignore]
+fn an_exact_still_is_the_frame_on_screen() {
+    // 25 frames a second for four seconds.
+    let mut extractor = ThumbnailExtractor::open_full_size(&fixture("h264_bframes.mp4")).unwrap();
+    let mut at = |micros| extractor.extract_exact(Ticks(micros)).unwrap().unwrap();
+    let (frame, next) = (at(1_480_000), at(1_520_000));
+    assert_ne!(frame, next);
+    assert_eq!(
+        at(1_500_000),
+        frame,
+        "between two frames the earlier one shows"
+    );
+    assert_eq!(
+        at(60_000_000),
+        at(3_960_000),
+        "the last frame stays on screen"
+    );
 }
 
 #[test]

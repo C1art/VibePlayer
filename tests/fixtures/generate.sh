@@ -117,6 +117,9 @@ ff -f lavfi -i "color=c=black:rate=25:duration=1:size=160x90,format=yuv420p10le,
   -c:v libx265 -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:log-level=error" \
   -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc hdr_white.mkv
 
+# Bare video without a container or any timestamps, as some cameras write.
+ff -i h264_bframes.mp4 -an -c copy -bsf:v h264_mp4toannexb raw.h264
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 

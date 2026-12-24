@@ -60,7 +60,12 @@ impl FilterGraph {
         source_args: &str,
         description: &str,
     ) -> Result<FilterGraph, MediaError> {
-        FilterGraph::build(media, source_args, None, description)
+        // Audio is too little work to share; zero means a thread for every core.
+        let threads = match media {
+            FilterMedia::Video => 0,
+            FilterMedia::Audio => 1,
+        };
+        FilterGraph::build(media, threads, source_args, None, description)
     }
 
     /// Like [`FilterGraph::new`] with a second video source, fed by [`FilterGraph::push_side`].
@@ -72,14 +77,25 @@ impl FilterGraph {
     ) -> Result<FilterGraph, MediaError> {
         FilterGraph::build(
             FilterMedia::Video,
+            0,
             source_args,
             Some(side_args),
             description,
         )
     }
 
+    /// Like [`FilterGraph::new`] for video, without the threads that wait to share the work:
+    /// for graphs that mostly hand pictures on.
+    pub fn passing_through(
+        source_args: &str,
+        description: &str,
+    ) -> Result<FilterGraph, MediaError> {
+        FilterGraph::build(FilterMedia::Video, 1, source_args, None, description)
+    }
+
     fn build(
         media: FilterMedia,
+        threads: c_int,
         source_args: &str,
         side_args: Option<&str>,
         description: &str,
@@ -87,6 +103,8 @@ impl FilterGraph {
         // SAFETY: no preconditions; null means allocation failure.
         let graph =
             NonNull::new(unsafe { sys::avfilter_graph_alloc() }).ok_or(MediaError::OutOfMemory)?;
+        // SAFETY: the graph is freshly allocated, exclusively ours, and has no filters yet.
+        unsafe { (*graph.as_ptr()).nb_threads = threads };
         let mut filter_graph = FilterGraph {
             graph,
             source: NonNull::dangling(),

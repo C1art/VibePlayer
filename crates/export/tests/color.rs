@@ -15,7 +15,7 @@ const FLAT: [&str; 3] = ["full_range.mp4", "untagged_hd.mp4", "rgb.mkv"];
 
 /// The color in the middle of a video, as a snapshot saves it.
 fn color_of(path: &Path) -> [u8; 3] {
-    let mut extractor = ThumbnailExtractor::open(path, u32::MAX).unwrap();
+    let mut extractor = ThumbnailExtractor::open_full_size(path).unwrap();
     let image = extractor.extract_exact(Ticks(300_000)).unwrap().unwrap();
     let middle = (image.height / 2 * image.width + image.width / 2) as usize * 4;
     [0, 1, 2].map(|channel| image.pixels[middle + channel])

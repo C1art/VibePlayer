@@ -52,7 +52,7 @@ impl Snapshots {
 
 fn save(request: &SnapshotRequest) -> Result<PathBuf, String> {
     let mut extractor =
-        ThumbnailExtractor::open(&request.source, u32::MAX).map_err(|e| e.to_string())?;
+        ThumbnailExtractor::open_full_size(&request.source).map_err(|e| e.to_string())?;
     let mut image = extractor
         .extract_exact(request.at)
         .map_err(|e| e.to_string())?

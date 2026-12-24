@@ -1,7 +1,7 @@
 use cut::{Ticks, Timebase};
 
 use crate::MediaError;
-use crate::ffi::{CodecContext, Packet, RawSubtitleRect, StreamParams};
+use crate::ffi::{CodecContext, DecoderThreads, Packet, RawSubtitleRect, StreamParams};
 
 /// A subtitle event on the media timeline.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +55,7 @@ impl SubtitleDecoder {
             size => size,
         };
         Ok(SubtitleDecoder {
-            codec: CodecContext::decoder(&params, None)?,
+            codec: CodecContext::decoder(&params, DecoderThreads::One)?,
             timebase: params.timebase(),
             canvas,
         })
@@ -94,6 +94,10 @@ impl SubtitleDecoder {
                     rgba,
                 }),
             }
+        }
+        // Known only now when the first subtitle comes late in the file.
+        if let Some(stated) = self.codec.picture_size() {
+            self.canvas = stated;
         }
         let content = if !images.is_empty() {
             SubtitleContent::Bitmaps {

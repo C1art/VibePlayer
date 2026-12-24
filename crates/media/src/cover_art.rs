@@ -4,7 +4,9 @@ use std::path::Path;
 
 use cut::Timebase;
 
-use crate::ffi::{CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, picture_args};
+use crate::ffi::{
+    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, Packet, Received, picture_args,
+};
 use crate::{Demuxer, MediaError, RgbaImage, StreamDetails};
 
 const MAX_PACKETS: usize = 64;
@@ -22,7 +24,7 @@ pub fn cover_art(path: &Path, max_size: u32) -> Result<Option<RgbaImage>, MediaE
         return Ok(None);
     };
     demuxer.select_streams(&[stream]);
-    let mut codec = CodecContext::decoder(&demuxer.stream_params(stream)?, None)?;
+    let mut codec = CodecContext::decoder(&demuxer.stream_params(stream)?, DecoderThreads::One)?;
     let mut packet = Packet::new()?;
     let mut frame = Frame::new()?;
     // The picture is a single packet, handed out first; a damaged file that lacks it isn't

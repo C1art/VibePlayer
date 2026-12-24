@@ -59,6 +59,17 @@ pub struct CodecContext {
 // internal worker threads are managed by the context itself.
 unsafe impl Send for CodecContext {}
 
+/// How a software decoder spreads its work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecoderThreads {
+    /// Several frames at once: fastest for a whole stream, but the first frame only comes out
+    /// after a packet for every thread went in.
+    Frames,
+    /// Parts of one frame at once, where the video allows it: for single pictures.
+    Slices,
+    One,
+}
+
 impl CodecContext {
     pub(super) fn allocate(codec: *const sys::AVCodec) -> Result<CodecContext, MediaError> {
         // SAFETY: `codec` is a valid codec or null; null allocates a generic context.
@@ -76,21 +87,29 @@ impl CodecContext {
         unsafe { self.ptr.as_ref() }
     }
 
-    /// Opens a decoder for `stream`, using `hardware` when the codec and system support it.
-    /// Hardware setup failures fall back to software silently.
+    /// Opens a software decoder for `stream`.
     pub fn decoder(
         stream: &StreamParams,
-        hardware: Option<HwDevice>,
+        threads: DecoderThreads,
     ) -> Result<CodecContext, MediaError> {
-        Self::decoder_on(stream, hardware, None)
+        Self::open_decoder(stream, threads, None)
     }
 
-    /// Like [`CodecContext::decoder`], with hardware decoding on the adapter with this index
-    /// (the system's order) instead of the default one.
+    /// Opens a decoder that uses `hardware` when the codec and system support it, on the
+    /// adapter with this index (the system's order) or the default one. Hardware setup
+    /// failures fall back to software silently.
     pub fn decoder_on(
         stream: &StreamParams,
-        hardware: Option<HwDevice>,
+        hardware: HwDevice,
         adapter: Option<u32>,
+    ) -> Result<CodecContext, MediaError> {
+        Self::open_decoder(stream, DecoderThreads::Frames, Some((hardware, adapter)))
+    }
+
+    fn open_decoder(
+        stream: &StreamParams,
+        threads: DecoderThreads,
+        hardware: Option<(HwDevice, Option<u32>)>,
     ) -> Result<CodecContext, MediaError> {
         let params = stream.view();
         let codec_id = params.raw().codec_id;
@@ -107,9 +126,16 @@ impl CodecContext {
         // SAFETY: we exclusively own the unopened context, so writing its fields is sound.
         unsafe {
             (*raw).pkt_timebase = stream.raw_timebase();
-            (*raw).thread_count = 0;
+            match threads {
+                DecoderThreads::Frames => (*raw).thread_count = 0,
+                DecoderThreads::Slices => {
+                    (*raw).thread_count = 0;
+                    (*raw).thread_type = sys::FF_THREAD_SLICE as c_int;
+                }
+                DecoderThreads::One => (*raw).thread_count = 1,
+            }
         }
-        if let Some(device) = hardware {
+        if let Some((device, adapter)) = hardware {
             context.hardware = context.attach_hardware(codec, device, adapter);
         }
         // SAFETY: the context was allocated for `codec` and is opened once.
@@ -285,6 +311,14 @@ impl CodecContext {
     }
 
     /// Samples per frame the encoder requires, or `None` if any size is accepted.
+    /// The picture size the decoder has found so far.
+    pub fn picture_size(&self) -> Option<(u32, u32)> {
+        // SAFETY: the context is open.
+        let (width, height) = unsafe { ((*self.as_ptr()).width, (*self.as_ptr()).height) };
+        let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    }
+
     pub fn frame_size(&self) -> Option<u32> {
         // SAFETY: the codec pointer of an opened context is a valid static codec.
         let variable = unsafe { self.raw().codec.as_ref() }.is_some_and(|codec| {
