@@ -71,6 +71,11 @@ impl Thumbnails {
         None
     }
 
+    /// Whether a preview asked for is still on its way.
+    pub fn is_waiting(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
     /// Takes in finished previews. Returns `true` if any arrived.
     pub fn poll(&mut self) -> bool {
         let mut arrived = false;
@@ -91,16 +96,17 @@ fn run(
     requests: Receiver<Bucket>,
     results: Sender<(Bucket, Option<RgbaImage>)>,
 ) {
-    let Ok(mut extractor) = ThumbnailExtractor::open(&path, THUMBNAIL_WIDTH) else {
-        for bucket in requests {
-            let _ = results.send((bucket, None));
-        }
-        return;
-    };
+    // A second decoder is a lot to hold for a file whose seek bar may never be hovered.
+    let mut opened: Option<Option<ThumbnailExtractor>> = None;
     while let Ok(first) = requests.recv() {
+        let extractor =
+            opened.get_or_insert_with(|| ThumbnailExtractor::open(&path, THUMBNAIL_WIDTH).ok());
         // While the user scrubs, only the newest request matters.
         let bucket = requests.try_iter().last().unwrap_or(first);
-        let image = extractor.extract(Ticks(bucket.0 * step.0)).ok().flatten();
+        let at = Ticks(bucket.0 * step.0);
+        let image = extractor
+            .as_mut()
+            .and_then(|extractor| extractor.extract(at).ok().flatten());
         if results.send((bucket, image)).is_err() {
             return;
         }
