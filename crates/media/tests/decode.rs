@@ -186,6 +186,29 @@ fn seeking_lands_on_the_keyframe_before_the_target() {
     assert_eq!(pts, Ticks(2_000_000));
 }
 
+/// MPEG-TS seeks by decode time and lands anywhere between keyframes on its own.
+#[test]
+#[ignore]
+fn seeking_a_transport_stream_lands_on_the_last_keyframe_before_the_target() {
+    let mut demuxer = Demuxer::open(&fixture("h264_bframes.ts")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Video).unwrap();
+    demuxer.select_streams(&[stream]);
+    let timebase = demuxer.timebase(stream).unwrap();
+    let mut packet = Packet::new().unwrap();
+    // Keyframes show at 1.48 s and every second after it.
+    for target in [
+        1_480_000, 2_470_000, 2_480_000, 3_440_000, 3_479_000, 5_400_000,
+    ] {
+        let ticks = Ticks(target).rescale(Timebase::MICROS, timebase);
+        demuxer.seek_stream(stream, ticks).unwrap();
+        assert!(demuxer.read(&mut packet).unwrap());
+        assert!(packet.is_keyframe(), "seek to {target}");
+        let pts = packet.pts().unwrap().rescale(timebase, Timebase::MICROS);
+        let expected = 480_000 + (target - 480_000) / 1_000_000 * 1_000_000;
+        assert_eq!(pts, Ticks(expected), "seek to {target}");
+    }
+}
+
 #[test]
 #[ignore]
 fn thumbnails_are_scaled_to_the_requested_width() {

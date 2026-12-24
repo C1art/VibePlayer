@@ -18,6 +18,7 @@ mod remux;
 mod replay;
 mod rotation;
 mod sample_convert;
+mod seek;
 mod still;
 mod subtitle;
 mod thumbnail;
