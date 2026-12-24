@@ -354,3 +354,68 @@ fn audio_timestamps_stay_in_media_time_when_resampled_or_stretched() {
         );
     }
 }
+
+/// Half a second of audio missing from the file must stay half a second when sped up.
+#[test]
+#[ignore]
+fn a_gap_in_the_audio_keeps_its_place_at_another_speed() {
+    let mut demuxer = Demuxer::open(&fixture("deep.flac")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Audio).unwrap();
+    let effects = AudioEffects {
+        speed: Speed::from_percent(200),
+        ..AudioEffects::default()
+    };
+    let target = AudioTarget::playback(48_000, 1);
+    let params = demuxer.stream_params(stream).unwrap();
+    let timebase = params.timebase();
+    let mut decoder = AudioDecoder::new(params, target, effects).unwrap();
+    let mut packet = Packet::new().unwrap();
+    let mut samples = 0;
+    loop {
+        let more = demuxer.read(&mut packet).unwrap();
+        let at = packet.pts().map(|pts| pts.display_seconds(timebase));
+        if more && at.is_some_and(|at| (1.0..1.5).contains(&at)) {
+            continue;
+        }
+        while !decoder.send(more.then_some(&packet)).unwrap() {}
+        while let Some(frame) = decoder.receive().unwrap() {
+            samples += frame.sample_count();
+        }
+        if !more {
+            break;
+        }
+    }
+    // Three seconds at twice the speed.
+    assert!((71_000..73_000).contains(&samples), "{samples}");
+}
+
+/// Some formats stamp the first packets after a seek wrongly; a muxer refuses times that
+/// go back.
+#[test]
+#[ignore]
+fn packets_stamped_before_the_last_one_are_still_written() {
+    let mut demuxer = Demuxer::open(&fixture("song.mp3")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Audio).unwrap();
+    demuxer.select_streams(&[stream]);
+    let out = std::env::temp_dir().join(format!("vibeplayer-backwards-{}.mka", std::process::id()));
+    let mut muxer = media::Muxer::create(&out).unwrap();
+    let index = muxer.add_copied_stream(&demuxer, stream).unwrap();
+    muxer.write_header().unwrap();
+    let timebase = muxer.timebase(index).unwrap();
+    let mut packet = Packet::new().unwrap();
+    for at in [100, 120, 90, 140] {
+        assert!(demuxer.read(&mut packet).unwrap());
+        let at = Ticks(at).rescale(Timebase::MILLIS, timebase);
+        packet.set_timestamps(Some(at), Some(at));
+        packet.set_stream_index(index);
+        muxer.write(&mut packet).unwrap();
+    }
+    muxer.finish().unwrap();
+    let mut written = Demuxer::open(&out).unwrap();
+    let mut count = 0;
+    while written.read(&mut packet).unwrap() {
+        count += 1;
+    }
+    let _ = std::fs::remove_file(&out);
+    assert_eq!(count, 4);
+}

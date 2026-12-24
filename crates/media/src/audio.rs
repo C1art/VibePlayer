@@ -420,6 +420,10 @@ impl AudioDecoder {
         }
         // Spans are timed on the source, so they go before `atempo` restamps the frames.
         description.push_str(&span_filters(&self.levels));
+        if self.effects.speed != Speed::NORMAL {
+            // `atempo` closes up gaps in the source, and what follows would play early.
+            description.push_str("aresample=async=1,");
+        }
         description.push_str(&self.effects.speed.atempo_chain());
         description.push_str(&self.effects.equalizer.filters(""));
         if self.effects.sound == Sound::Muted {
