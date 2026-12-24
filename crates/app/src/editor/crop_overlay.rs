@@ -5,7 +5,6 @@ use cut::{Crop, MIN_CROP_SIDE};
 use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use super::Editor;
-use crate::theme;
 
 /// A drag in progress: which part was grabbed, and the rectangle so far in picture pixels,
 /// unrounded so slow drags don't stall on rounding.
@@ -123,9 +122,9 @@ fn shade_outside(painter: &egui::Painter, video: Rect, crop: Rect, editing: bool
         }
     }
     let border = if editing {
-        theme::TEXT
+        style::TEXT
     } else {
-        theme::TEXT.gamma_multiply(0.4)
+        style::TEXT.gamma_multiply(0.4)
     };
     painter.rect_stroke(
         crop,
@@ -179,7 +178,7 @@ fn handle(ui: &mut egui::Ui, crop: Rect, grab: Grab) -> egui::Response {
     let knob = Rect::from_center_size(center, if active { size + vec2(2.0, 2.0) } else { size });
     let painter = ui.painter();
     painter.rect_filled(knob.expand(1.0), 2.0, Color32::from_black_alpha(160));
-    painter.rect_filled(knob, 2.0, theme::TEXT);
+    painter.rect_filled(knob, 2.0, style::TEXT);
     response
 }
 

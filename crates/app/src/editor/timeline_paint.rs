@@ -3,8 +3,6 @@
 use cut::Ticks;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Stroke, pos2, vec2};
 
-use crate::theme;
-
 /// Room above the track for the time ruler.
 pub(super) const RULER: f32 = 18.0;
 
@@ -36,7 +34,7 @@ pub(super) fn paint_ruler(
                 pos2(x, rect.top() + 12.0),
                 pos2(x, rect.top() + RULER - 2.0),
             ],
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, style::BORDER),
         );
         if x + 30.0 < rect.right() {
             painter.text(
@@ -44,7 +42,7 @@ pub(super) fn paint_ruler(
                 egui::Align2::LEFT_TOP,
                 label,
                 FontId::proportional(10.5),
-                theme::TEXT_DIM,
+                style::TEXT_DIM,
             );
         }
         at += step;
@@ -61,7 +59,7 @@ pub(super) fn paint_number(painter: &egui::Painter, piece: Rect, number: usize) 
         egui::Align2::LEFT_TOP,
         number.to_string(),
         FontId::proportional(11.0),
-        theme::TEXT.gamma_multiply(0.8),
+        style::TEXT.gamma_multiply(0.8),
     );
 }
 

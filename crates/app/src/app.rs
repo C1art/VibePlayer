@@ -727,7 +727,7 @@ fn paint_loading(ui: &egui::Ui, area: Rect, name: &str) {
         egui::Align2::CENTER_CENTER,
         format!("Opening {name}…"),
         egui::FontId::proportional(16.0),
-        theme::TEXT_DIM,
+        style::TEXT_DIM,
     );
 }
 
@@ -770,28 +770,28 @@ fn paint_audio_only(
             );
         }
         None => {
-            painter.rect_filled(art, 14.0, theme::PANEL_RAISED);
+            painter.rect_filled(art, 14.0, style::PANEL_RAISED);
             crate::icons::paint(
                 painter,
                 Rect::from_center_size(art.center(), egui::vec2(side * 0.38, side * 0.38)),
                 crate::icons::Icon::Music,
-                theme::accent_soft(),
+                style::accent_soft(),
             );
         }
     }
     let width = area.width() - 48.0;
     let below = art.bottom() + 22.0;
-    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), theme::TEXT, width);
+    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), style::TEXT, width);
     let title_at = egui::pos2(area.center().x - title_galley.size().x / 2.0, below);
     let title_bottom = title_at.y + title_galley.size().y;
-    painter.galley(title_at, title_galley, theme::TEXT);
+    painter.galley(title_at, title_galley, style::TEXT);
     if !byline.is_empty() {
         painter.text(
             egui::pos2(area.center().x, title_bottom + 6.0),
             egui::Align2::CENTER_TOP,
             byline,
             egui::FontId::proportional(14.5),
-            theme::TEXT_DIM,
+            style::TEXT_DIM,
         );
     }
 }
@@ -811,7 +811,7 @@ fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {
         egui::Align2::LEFT_TOP,
         name,
         egui::FontId::proportional(15.5),
-        theme::TEXT,
+        style::TEXT,
     );
 }
 

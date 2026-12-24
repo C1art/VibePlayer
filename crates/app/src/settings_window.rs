@@ -135,7 +135,7 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings, updates: &mut Updates) ->
         }
     });
     if let Some(status) = &updates.status {
-        ui.add(egui::Label::new(RichText::new(status).color(theme::TEXT_DIM)).wrap());
+        ui.add(egui::Label::new(RichText::new(status).color(style::TEXT_DIM)).wrap());
     }
     changed
 }
@@ -248,17 +248,17 @@ fn about(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!("VibePlayer {}", update::current_version()))
-                .color(theme::TEXT_DIM),
+                .color(style::TEXT_DIM),
         );
-        ui.label(RichText::new("·").color(theme::TEXT_DIM));
-        ui.label(RichText::new("GPL-3.0").color(theme::TEXT_DIM));
-        ui.label(RichText::new("·").color(theme::TEXT_DIM));
+        ui.label(RichText::new("·").color(style::TEXT_DIM));
+        ui.label(RichText::new("GPL-3.0").color(style::TEXT_DIM));
+        ui.label(RichText::new("·").color(style::TEXT_DIM));
         ui.hyperlink_to(
             "Releases",
             format!("https://github.com/{}/releases", update::REPOSITORY),
         );
         if let Some(log) = library::log::path() {
-            ui.label(RichText::new("·").color(theme::TEXT_DIM));
+            ui.label(RichText::new("·").color(style::TEXT_DIM));
             if ui
                 .link("Log file")
                 .on_hover_text("Shows the diagnostic log, for reporting a problem")
@@ -282,13 +282,13 @@ fn theme_swatches(ui: &mut egui::Ui, chosen: &mut ColorTheme) -> bool {
             let selected = *chosen == candidate;
             if selected || response.hovered() {
                 let ring = if selected {
-                    theme::TEXT
+                    style::TEXT
                 } else {
-                    theme::TEXT_DIM
+                    style::TEXT_DIM
                 };
                 painter.circle_stroke(rect.center(), 12.0, egui::Stroke::new(2.0, ring));
             }
-            painter.circle_filled(rect.center(), 9.0, theme::swatch(candidate));
+            painter.circle_filled(rect.center(), 9.0, candidate.accent());
             if response.on_hover_text(theme::name(candidate)).clicked() && !selected {
                 *chosen = candidate;
                 changed = true;

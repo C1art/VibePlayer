@@ -9,7 +9,6 @@ use super::summary::Summary;
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
 use crate::pickers::icon_toggle;
-use crate::theme;
 use crate::widgets::{self, Kind, badge, button, button_enabled, icon_button};
 
 /// Leaving on the left with the file's name; opening another file and settings on the right.
@@ -60,7 +59,7 @@ pub(super) fn header(
         if let Some(busy) = busy {
             ui.add_space(10.0);
             ui.spinner();
-            ui.label(RichText::new(busy).size(12.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new(busy).size(12.5).color(style::TEXT_DIM));
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add_space(4.0);
@@ -114,7 +113,7 @@ pub(super) fn show(
         RichText::new(format!("/ {}", clock(editor.duration())))
             .monospace()
             .size(12.5)
-            .color(theme::TEXT_DIM),
+            .color(style::TEXT_DIM),
     );
     separator(ui);
     cutting(ui, editor, position, actions);
@@ -251,6 +250,6 @@ fn saving(
 fn separator(ui: &mut egui::Ui) {
     ui.add_space(8.0);
     let (rect, _) = ui.allocate_exact_size(vec2(1.0, 24.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::BORDER);
+    ui.painter().rect_filled(rect, 0.0, style::BORDER);
     ui.add_space(8.0);
 }

@@ -12,7 +12,6 @@ use super::{Editor, EditorAction};
 use crate::actions::SPEEDS;
 use crate::controls::format_speed;
 use crate::pickers::chips;
-use crate::theme;
 use crate::widgets::{self, Kind, balance_slider, button_enabled, menu_pill, section_title};
 
 pub(super) fn show(
@@ -314,5 +313,5 @@ fn track_picker(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Editor
 }
 
 pub(super) fn dim(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.5).color(theme::TEXT_DIM));
+    ui.label(RichText::new(text).size(12.5).color(style::TEXT_DIM));
 }

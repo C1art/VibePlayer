@@ -4,7 +4,7 @@
 use eframe::egui::{self, Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use library::KeyBinding;
 
-use crate::{shortcuts, theme, widgets};
+use crate::{shortcuts, widgets};
 
 /// One key as printed on the keyboard.
 #[derive(Clone, Copy)]
@@ -185,7 +185,7 @@ fn split_row(ui: &mut egui::Ui, what: &str, split: &mut KeyBinding) -> bool {
             ui.painter().rect_stroke(
                 response.rect.expand2(vec2(4.0, -2.0)),
                 6.0,
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, style::BORDER),
                 StrokeKind::Inside,
             );
         }
@@ -202,7 +202,7 @@ fn split_row(ui: &mut egui::Ui, what: &str, split: &mut KeyBinding) -> bool {
     ui.painter().rect_stroke(
         response.rect.expand2(vec2(4.0, -2.0)),
         6.0,
-        Stroke::new(1.5, theme::accent()),
+        Stroke::new(1.5, style::accent()),
         StrokeKind::Inside,
     );
     let pressed = ctx.input_mut(|input| {
@@ -274,7 +274,7 @@ fn shortcut_row(ui: &mut egui::Ui, what: &str, keys: &[Cap]) -> egui::Response {
         egui::Align2::LEFT_CENTER,
         what,
         FontId::proportional(14.0),
-        theme::TEXT,
+        style::TEXT,
     );
     // Keys are laid out from the right edge inwards.
     let mut right = rect.right();
@@ -286,7 +286,7 @@ fn shortcut_row(ui: &mut egui::Ui, what: &str, keys: &[Cap]) -> egui::Response {
                 egui::Align2::CENTER_CENTER,
                 "+",
                 FontId::proportional(13.0),
-                theme::TEXT_DIM,
+                style::TEXT_DIM,
             );
             right -= 14.0;
         }
@@ -324,18 +324,18 @@ fn keycap(ui: &egui::Ui, cap: Cap, right: f32, center_y: f32) -> f32 {
         pos2(right, center_y + CAP_HEIGHT / 2.0),
     );
     // A slightly deeper edge underneath makes it read as a key.
-    painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 6.0, theme::BORDER);
+    painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 6.0, style::BORDER);
     painter.rect(
         rect,
         6.0,
-        theme::PANEL_RAISED,
-        Stroke::new(1.0, theme::BORDER),
+        style::PANEL_RAISED,
+        Stroke::new(1.0, style::BORDER),
         StrokeKind::Inside,
     );
     match face {
         Face::Label(galley) => {
             let at = rect.center() - galley.size() / 2.0;
-            painter.galley(at, galley, theme::TEXT);
+            painter.galley(at, galley, style::TEXT);
         }
         Face::Arrow(direction) => arrow(painter, rect.center(), direction),
     }
@@ -347,7 +347,7 @@ fn arrow(painter: &egui::Painter, center: egui::Pos2, direction: egui::Vec2) {
     let reach = 6.0;
     let tip = center + direction * reach;
     let tail = center - direction * reach;
-    let stroke = Stroke::new(1.6, theme::TEXT);
+    let stroke = Stroke::new(1.6, style::TEXT);
     painter.line_segment([tail, tip], stroke);
     let head = 4.0;
     painter.line_segment([tip, tip - direction * head + side * head], stroke);

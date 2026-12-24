@@ -2,8 +2,6 @@ use cut::{ClockPrecision, ClockTime, Timebase};
 use eframe::egui::{self, RichText};
 use media::{MediaInfo, StreamDetails, StreamInfo, StreamKind};
 
-use crate::theme;
-
 /// Live numbers shown next to the file's static description.
 pub struct PlaybackStats {
     pub hardware_decoding: Option<bool>,
@@ -155,7 +153,7 @@ struct Rows<'a> {
 
 impl Rows<'_> {
     fn row(&mut self, label: &str, value: String) {
-        self.ui.label(RichText::new(label).color(theme::TEXT_DIM));
+        self.ui.label(RichText::new(label).color(style::TEXT_DIM));
         self.ui.add(egui::Label::new(value).wrap());
         self.ui.end_row();
     }

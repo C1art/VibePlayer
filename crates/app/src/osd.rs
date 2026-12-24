@@ -2,8 +2,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, FontId, Rect};
 
-use crate::theme;
-
 const VISIBLE_FOR: Duration = Duration::from_millis(1400);
 const FADE: Duration = Duration::from_millis(300);
 
@@ -33,7 +31,7 @@ impl Osd {
         let galley = painter.layout_no_wrap(
             text.clone(),
             FontId::proportional(18.0),
-            theme::TEXT.gamma_multiply(fade),
+            style::TEXT.gamma_multiply(fade),
         );
         let origin = egui::pos2(area.center().x - galley.size().x / 2.0, area.top() + 56.0);
         let background = Rect::from_min_size(origin, galley.size()).expand2(egui::vec2(14.0, 8.0));
@@ -42,7 +40,7 @@ impl Osd {
             10.0,
             Color32::from_black_alpha((170.0 * fade) as u8),
         );
-        painter.galley(origin, galley, theme::TEXT);
+        painter.galley(origin, galley, style::TEXT);
         true
     }
 }

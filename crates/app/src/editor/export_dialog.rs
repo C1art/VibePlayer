@@ -40,7 +40,7 @@ pub(super) fn show(
                 };
                 ui.label(
                     RichText::new(format!("{}{pieces}", clock(editor.output_length())))
-                        .color(theme::TEXT_DIM),
+                        .color(style::TEXT_DIM),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::icon_button(ui, Icon::Close, 28.0, "Close").clicked() {
@@ -296,7 +296,7 @@ pub(super) fn labelled(ui: &mut egui::Ui, label: &str, add_contents: impl FnOnce
 /// What happens to the video and audio, and where the cuts land.
 fn summary_box(ui: &mut egui::Ui, summary: &Summary) {
     egui::Frame::new()
-        .fill(theme::PANEL_RAISED)
+        .fill(style::PANEL_RAISED)
         .corner_radius(10)
         .inner_margin(12)
         .show(ui, |ui| {
@@ -316,7 +316,7 @@ fn status_line(ui: &mut egui::Ui, line: &Status) {
     ui.horizontal_top(|ui| {
         let (dot, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
         ui.painter().circle_filled(dot.center(), 3.5, line.color);
-        ui.add(egui::Label::new(RichText::new(&line.text).color(theme::TEXT)).wrap());
+        ui.add(egui::Label::new(RichText::new(&line.text).color(style::TEXT)).wrap());
     });
 }
 
@@ -344,7 +344,7 @@ fn footer(ui: &mut egui::Ui, editor: &mut Editor, ready: bool, actions: &mut Vec
         match result {
             Ok(done) => saved(ui, done, actions),
             Err(error) => {
-                ui.add(egui::Label::new(RichText::new(error).color(theme::DANGER)).wrap());
+                ui.add(egui::Label::new(RichText::new(error).color(style::DANGER)).wrap());
             }
         }
     }
@@ -395,7 +395,7 @@ fn saved(ui: &mut egui::Ui, done: &::export::ExportResult, actions: &mut Vec<Edi
     }
     ui.horizontal(|ui| {
         ui.add(
-            egui::Label::new(RichText::new(format!("Saved {name}")).color(theme::SUCCESS))
+            egui::Label::new(RichText::new(format!("Saved {name}")).color(style::SUCCESS))
                 .truncate(),
         )
         .on_hover_text(details.join("\n"));

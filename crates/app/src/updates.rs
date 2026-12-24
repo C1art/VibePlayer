@@ -5,7 +5,6 @@ use library::{Settings, log};
 use update::{Download, Release, UpdateCheck, UpdateError};
 
 use crate::app::unix_now;
-use crate::theme;
 
 /// The update flow: background check, the "Update / Ask later / Skip" prompt, the download,
 /// and launching the installer.
@@ -153,7 +152,7 @@ impl Updates {
                 );
                 ui.label(
                     RichText::new(format!("You have {}.", update::current_version()))
-                        .color(theme::TEXT_DIM)
+                        .color(style::TEXT_DIM)
                         .small(),
                 );
                 if !release.notes.trim().is_empty() {
@@ -178,7 +177,7 @@ impl Updates {
                     return;
                 }
                 if let Some(status) = &self.status {
-                    ui.label(RichText::new(status).color(theme::DANGER));
+                    ui.label(RichText::new(status).color(style::DANGER));
                 }
                 ui.horizontal(|ui| {
                     use crate::widgets::{Kind, button};

@@ -11,7 +11,6 @@ use super::Editor;
 use super::export::CutView;
 use super::layout::layout;
 use super::timeline::Timeline;
-use crate::theme;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorAction {
@@ -64,9 +63,9 @@ pub fn show(
     let layout = layout(area);
     let painter = ui.painter();
     for rect in [layout.header, layout.inspector, layout.bottom] {
-        painter.rect_filled(rect, 0.0, theme::PANEL);
+        painter.rect_filled(rect, 0.0, style::PANEL);
     }
-    let border = Stroke::new(1.0, theme::BORDER);
+    let border = Stroke::new(1.0, style::BORDER);
     painter.hline(layout.header.x_range(), layout.header.bottom(), border);
     painter.vline(layout.inspector.left(), layout.inspector.y_range(), border);
     painter.hline(layout.bottom.x_range(), layout.bottom.top(), border);

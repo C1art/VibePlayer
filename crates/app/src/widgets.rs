@@ -6,7 +6,6 @@ use eframe::egui::{
 };
 
 use crate::icons::{self, Icon};
-use crate::theme;
 
 pub const CONTROL_HEIGHT: f32 = 32.0;
 const RADIUS: u8 = 8;
@@ -52,37 +51,37 @@ pub fn button_enabled(
     let (fill, stroke, text_color) = match kind {
         Kind::Primary => (
             if pressed {
-                theme::accent().gamma_multiply(0.8)
+                style::accent().gamma_multiply(0.8)
             } else if hovered {
-                theme::accent_soft()
+                style::accent_soft()
             } else {
-                theme::accent()
+                style::accent()
             },
             Stroke::NONE,
-            theme::on_accent(),
+            style::on_accent(),
         ),
         Kind::Secondary => (
             if hovered {
-                theme::HOVER
+                style::HOVER
             } else {
-                theme::PANEL_RAISED
+                style::PANEL_RAISED
             },
-            Stroke::new(1.0, theme::BORDER),
-            theme::TEXT,
+            Stroke::new(1.0, style::BORDER),
+            style::TEXT,
         ),
         Kind::Ghost => (
             if hovered {
-                theme::HOVER
+                style::HOVER
             } else {
                 Color32::TRANSPARENT
             },
             Stroke::NONE,
-            theme::TEXT,
+            style::TEXT,
         ),
         Kind::Toggled => (
-            theme::accent().gamma_multiply(if hovered { 0.35 } else { 0.25 }),
-            Stroke::new(1.0, theme::accent()),
-            theme::accent_soft(),
+            style::accent().gamma_multiply(if hovered { 0.35 } else { 0.25 }),
+            Stroke::new(1.0, style::accent()),
+            style::accent_soft(),
         ),
     };
     let alpha = if enabled { 1.0 } else { 0.4 };
@@ -117,9 +116,9 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, tooltip: &str) -> R
     let color = if response.hovered() {
         ui.painter()
             .circle_filled(rect.center(), size / 2.0, Color32::from_white_alpha(28));
-        theme::TEXT
+        style::TEXT
     } else {
-        theme::TEXT.gamma_multiply(0.9)
+        style::TEXT.gamma_multiply(0.9)
     };
     icons::paint(ui.painter(), rect.shrink(size * 0.24), icon, color);
     response.on_hover_text(tooltip)
@@ -129,7 +128,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, tooltip: &str) -> R
 pub fn pill_button(ui: &mut egui::Ui, text: &str, tooltip: &str) -> Response {
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(13.5), theme::TEXT);
+            .layout_no_wrap(text.to_owned(), FontId::proportional(13.5), style::TEXT);
     let size = vec2(galley.size().x + 20.0, 28.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if response.hovered() {
@@ -139,7 +138,7 @@ pub fn pill_button(ui: &mut egui::Ui, text: &str, tooltip: &str) -> Response {
     };
     ui.painter().rect_filled(rect, 14.0, fill);
     ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+        .galley(rect.center() - galley.size() / 2.0, galley, style::TEXT);
     response.on_hover_text(tooltip)
 }
 
@@ -150,7 +149,7 @@ pub fn menu_pill(ui: &mut egui::Ui, text: &str, tooltip: &str) -> Response {
     let tip = response.rect.right_center() + vec2(-12.0, 2.5);
     ui.painter().add(egui::Shape::convex_polygon(
         vec![tip, tip + vec2(-4.0, -5.0), tip + vec2(4.0, -5.0)],
-        theme::TEXT_DIM,
+        style::TEXT_DIM,
         Stroke::NONE,
     ));
     response
@@ -164,7 +163,7 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
 pub fn toggle_enabled(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) -> Response {
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), theme::TEXT);
+            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), style::TEXT);
     let switch = vec2(34.0, 18.0);
     let size = vec2(switch.x + 10.0 + galley.size().x, CONTROL_HEIGHT.min(26.0));
     let sense = if enabled {
@@ -180,14 +179,14 @@ pub fn toggle_enabled(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bo
     let alpha = if enabled { 1.0 } else { 0.4 };
     let how_on = ui.ctx().animate_bool(response.id, *on);
     let track = Rect::from_min_size(pos2(rect.left(), rect.center().y - switch.y / 2.0), switch);
-    let fill = theme::BORDER
-        .lerp_to_gamma(theme::accent(), how_on)
+    let fill = style::BORDER
+        .lerp_to_gamma(style::accent(), how_on)
         .gamma_multiply(alpha);
     let painter = ui.painter();
     painter.rect_filled(track, 9.0, fill);
     let knob_x = egui::lerp(track.left() + 9.0..=track.right() - 9.0, how_on);
     // On a light accent (Graphite) a white knob would vanish into the track.
-    let knob = Color32::WHITE.lerp_to_gamma(theme::on_accent(), how_on);
+    let knob = Color32::WHITE.lerp_to_gamma(style::on_accent(), how_on);
     painter.circle_filled(
         pos2(knob_x, track.center().y),
         7.0,
@@ -199,7 +198,7 @@ pub fn toggle_enabled(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bo
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        theme::TEXT.gamma_multiply(alpha),
+        style::TEXT.gamma_multiply(alpha),
     );
     response
 }
@@ -209,7 +208,7 @@ pub fn thin_slider(ui: &mut egui::Ui, value: f32, width: f32) -> Option<f32> {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(width, 4.0));
     let painter = ui.painter();
-    painter.rect_filled(track, 2.0, theme::TRACK);
+    painter.rect_filled(track, 2.0, style::TRACK);
     let filled = Rect::from_min_max(
         track.min,
         pos2(
@@ -217,13 +216,13 @@ pub fn thin_slider(ui: &mut egui::Ui, value: f32, width: f32) -> Option<f32> {
             track.max.y,
         ),
     );
-    painter.rect_filled(filled, 2.0, theme::TEXT);
+    painter.rect_filled(filled, 2.0, style::TEXT);
     let knob = if response.hovered() || response.dragged() {
         6.5
     } else {
         5.0
     };
-    painter.circle_filled(pos2(filled.right(), track.center().y), knob, theme::TEXT);
+    painter.circle_filled(pos2(filled.right(), track.center().y), knob, style::TEXT);
     let pointer = response.interact_pointer_pos()?;
     (response.dragged() || response.clicked())
         .then(|| ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0))
@@ -242,7 +241,7 @@ pub fn balance_slider(
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(label).color(theme::TEXT_DIM).size(12.5));
+            ui.label(RichText::new(label).color(style::TEXT_DIM).size(12.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(format(value)).monospace().size(12.0));
             });
@@ -253,26 +252,26 @@ pub fn balance_slider(
         let to_x =
             |v: f32| track.left() + track.width() * ((v / limit + 1.0) / 2.0).clamp(0.0, 1.0);
         let painter = ui.painter();
-        painter.rect_filled(track, 2.0, theme::TRACK);
+        painter.rect_filled(track, 2.0, style::TRACK);
         let (from, to) = (to_x(0.0).min(to_x(value)), to_x(0.0).max(to_x(value)));
         painter.rect_filled(
             Rect::from_x_y_ranges(from..=to, track.y_range()),
             2.0,
-            theme::accent(),
+            style::accent(),
         );
         painter.line_segment(
             [
                 pos2(to_x(0.0), track.top() - 4.0),
                 pos2(to_x(0.0), track.bottom() + 4.0),
             ],
-            Stroke::new(1.0, theme::TEXT_DIM),
+            Stroke::new(1.0, style::TEXT_DIM),
         );
         let knob = if response.hovered() || response.dragged() {
             7.0
         } else {
             6.0
         };
-        painter.circle_filled(pos2(to_x(value), track.center().y), knob, theme::TEXT);
+        painter.circle_filled(pos2(to_x(value), track.center().y), knob, style::TEXT);
         if response.double_clicked() {
             result = Some(0.0);
         } else if let Some(pointer) = response.interact_pointer_pos()
@@ -289,7 +288,7 @@ pub fn balance_slider(
 /// A small rounded value display, e.g. a timestamp.
 pub fn chip(ui: &mut egui::Ui, text: &str) -> Response {
     egui::Frame::new()
-        .fill(theme::PANEL_RAISED)
+        .fill(style::PANEL_RAISED)
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
@@ -297,7 +296,7 @@ pub fn chip(ui: &mut egui::Ui, text: &str) -> Response {
                 RichText::new(text)
                     .monospace()
                     .size(13.0)
-                    .color(theme::TEXT),
+                    .color(style::TEXT),
             )
         })
         .inner
@@ -323,7 +322,7 @@ pub fn section_title(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text.to_uppercase())
             .size(11.5)
-            .color(theme::TEXT_DIM)
+            .color(style::TEXT_DIM)
             .strong(),
     );
 }
@@ -331,8 +330,8 @@ pub fn section_title(ui: &mut egui::Ui, text: &str) {
 /// The frame every floating window uses.
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::BORDER))
+        .fill(style::PANEL)
+        .stroke(Stroke::new(1.0, style::BORDER))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(18))
         .shadow(egui::Shadow {

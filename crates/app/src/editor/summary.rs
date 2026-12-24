@@ -48,7 +48,7 @@ pub(super) fn summary(editor: &Editor, plans: Option<&Plans>, cuts: &[CutView]) 
     } else if cuts.iter().any(|cut| cut.reencoded_until.is_some()) {
         ("Smart cut", theme::smart())
     } else {
-        ("Lossless", theme::SUCCESS)
+        ("Lossless", style::SUCCESS)
     };
     Summary {
         video,
@@ -89,7 +89,7 @@ fn video(editor: &Editor) -> Option<Status> {
         } else {
             "Video is copied and tagged to play turned: no quality loss."
         };
-        return Some(Status::new(text, theme::SUCCESS));
+        return Some(Status::new(text, style::SUCCESS));
     }
     Some(Status::new(
         format!("Video is re-encoded for the {}.", listed(&reasons)),
@@ -135,13 +135,13 @@ fn audio(editor: &Editor) -> Option<Status> {
         // A FLAC file's length lives in a header that copying can't fix.
         return Some(Status::new(
             "Audio is rewritten losslessly.",
-            theme::SUCCESS,
+            style::SUCCESS,
         ));
     }
     if reasons.is_empty() {
         return Some(Status::new(
             "Audio is copied: no quality loss.",
-            theme::SUCCESS,
+            style::SUCCESS,
         ));
     }
     Some(Status::new(
@@ -168,15 +168,15 @@ fn status(
 ) -> Status {
     let on_audio = editor.cuts_on_audio();
     match plans {
-        None if on_audio => Status::new("Reading the audio around the cuts…", theme::TEXT_DIM),
-        None => Status::new("Finding the keyframes around the cuts…", theme::TEXT_DIM),
+        None if on_audio => Status::new("Reading the audio around the cuts…", style::TEXT_DIM),
+        None => Status::new("Finding the keyframes around the cuts…", style::TEXT_DIM),
         Some(Err(PlanError::NothingKept)) => Status::new(
             "Every piece is dropped: keep at least one to export.",
-            theme::DANGER,
+            style::DANGER,
         ),
-        Some(Err(error)) => Status::new(format!("Can't cut here: {error}."), theme::DANGER),
+        Some(Err(error)) => Status::new(format!("Can't cut here: {error}."), style::DANGER),
         Some(Ok(_)) if editor.reencodes_any_video() => {
-            Status::new("Every cut lands exactly where you put it.", theme::SUCCESS)
+            Status::new("Every cut lands exactly where you put it.", style::SUCCESS)
         }
         Some(Ok(_)) => match cuts {
             [cut] if on_audio => audio_cut(cut, audio_reencoded),
@@ -208,7 +208,7 @@ fn audio_cut(cut: &CutView, reencoded: bool) -> Status {
             theme::keyframe(),
         )
     } else {
-        Status::new("Starts exactly at your start.", theme::SUCCESS)
+        Status::new("Starts exactly at your start.", style::SUCCESS)
     }
 }
 
@@ -253,7 +253,7 @@ fn video_cut(cut: &CutView) -> Status {
             theme::keyframe(),
         )
     } else {
-        Status::new("Starts exactly on a keyframe.", theme::SUCCESS)
+        Status::new("Starts exactly on a keyframe.", style::SUCCESS)
     }
 }
 
@@ -279,11 +279,11 @@ fn pieces(cuts: &[CutView], on_audio: bool) -> Status {
     match moved {
         0 if on_audio => Status::new(
             format!("{count} pieces, each starting exactly at its cut."),
-            theme::SUCCESS,
+            style::SUCCESS,
         ),
         0 => Status::new(
             format!("{count} pieces, each starting on a keyframe."),
-            theme::SUCCESS,
+            style::SUCCESS,
         ),
         _ => Status::new(
             format!(

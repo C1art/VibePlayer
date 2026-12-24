@@ -9,7 +9,6 @@ use crate::actions::{Action, SPEEDS};
 use crate::chapters::ChapterMark;
 use crate::icons::Icon;
 use crate::seek_bar::{Range, SeekBar};
-use crate::theme;
 use crate::widgets::{icon_button, pill_button, thin_slider, vertical_fade};
 
 pub const HEIGHT: f32 = 104.0;
@@ -132,7 +131,7 @@ pub fn show(
             ClockTime::new(state.position, Timebase::MICROS, ClockPrecision::Seconds),
             ClockTime::new(state.duration, Timebase::MICROS, ClockPrecision::Seconds)
         );
-        ui.label(egui::RichText::new(time).color(theme::TEXT).size(13.5));
+        ui.label(egui::RichText::new(time).color(style::TEXT).size(13.5));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;

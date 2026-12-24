@@ -38,7 +38,7 @@ pub fn show(
             ui.label(
                 RichText::new("Drop a video or song here, or open one to start.")
                     .size(15.0)
-                    .color(theme::TEXT_DIM),
+                    .color(style::TEXT_DIM),
             );
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -53,7 +53,7 @@ pub fn show(
             });
             if let Some(error) = error {
                 ui.add_space(12.0);
-                ui.label(RichText::new(error).color(theme::DANGER));
+                ui.label(RichText::new(error).color(style::DANGER));
             }
             if !recents.is_empty() {
                 ui.add_space(30.0);
@@ -98,7 +98,7 @@ fn recent_row(
         .unwrap_or_default();
     let (rect, response) = ui.allocate_exact_size(ROW, Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 8.0, style::HOVER);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let frame =
@@ -116,14 +116,14 @@ fn recent_row(
         egui::Align2::LEFT_TOP,
         name,
         egui::FontId::proportional(14.5),
-        theme::TEXT,
+        style::TEXT,
     );
     painter.text(
         egui::pos2(text_left, rect.bottom() - 10.0),
         egui::Align2::LEFT_BOTTOM,
         folder,
         egui::FontId::proportional(12.0),
-        theme::TEXT_DIM,
+        style::TEXT_DIM,
     );
     response.on_hover_text(recent.path.display().to_string())
 }
@@ -138,9 +138,9 @@ fn text_link(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
     let color = if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        theme::TEXT
+        style::TEXT
     } else {
-        theme::TEXT_DIM
+        style::TEXT_DIM
     };
     ui.painter().galley(rect.min, galley, color);
     response
@@ -156,10 +156,10 @@ fn is_audio_file(path: &Path) -> bool {
 /// The file's still, letterboxed in `frame`, or `mark` while there is none.
 fn paint_still(ui: &egui::Ui, frame: egui::Rect, still: Option<&TextureHandle>, mark: Icon) {
     let painter = ui.painter();
-    painter.rect_filled(frame, 6.0, theme::PANEL_RAISED);
+    painter.rect_filled(frame, 6.0, style::PANEL_RAISED);
     let Some(still) = still else {
         let icon = egui::Rect::from_center_size(frame.center(), vec2(16.0, 16.0));
-        icons::paint(painter, icon, mark, theme::accent_soft());
+        icons::paint(painter, icon, mark, style::accent_soft());
         return;
     };
     let [width, height] = still.size();

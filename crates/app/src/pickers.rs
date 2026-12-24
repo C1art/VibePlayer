@@ -3,7 +3,6 @@
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, vec2};
 
 use crate::icons::{self, Icon};
-use crate::theme;
 
 /// Choices as rounded chips that wrap onto more lines when narrow, one of them picked
 /// (`None` picks none). Returns the chip clicked, if it isn't the picked one.
@@ -32,12 +31,12 @@ pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let hovered = response.hovered();
     let (fill, stroke, text) = match (selected, hovered) {
-        (true, _) => (theme::accent(), Stroke::NONE, theme::on_accent()),
-        (false, true) => (theme::HOVER, Stroke::new(1.0, theme::BORDER), theme::TEXT),
+        (true, _) => (style::accent(), Stroke::NONE, style::on_accent()),
+        (false, true) => (style::HOVER, Stroke::new(1.0, style::BORDER), style::TEXT),
         (false, false) => (
-            theme::PANEL_RAISED,
-            Stroke::new(1.0, theme::BORDER),
-            theme::TEXT,
+            style::PANEL_RAISED,
+            Stroke::new(1.0, style::BORDER),
+            style::TEXT,
         ),
     };
     ui.painter().rect(
@@ -63,19 +62,19 @@ pub fn icon_toggle(ui: &mut egui::Ui, icon: Icon, on: &mut bool, tooltip: &str) 
     }
     let painter = ui.painter();
     let color = if *on {
-        painter.rect_filled(rect, 8.0, theme::accent().gamma_multiply(0.25));
+        painter.rect_filled(rect, 8.0, style::accent().gamma_multiply(0.25));
         painter.rect_stroke(
             rect,
             8.0,
-            Stroke::new(1.0, theme::accent()),
+            Stroke::new(1.0, style::accent()),
             egui::StrokeKind::Inside,
         );
-        theme::accent_soft()
+        style::accent_soft()
     } else if response.hovered() {
-        painter.rect_filled(rect, 8.0, theme::HOVER);
-        theme::TEXT
+        painter.rect_filled(rect, 8.0, style::HOVER);
+        style::TEXT
     } else {
-        theme::TEXT_DIM
+        style::TEXT_DIM
     };
     icons::paint(painter, rect.shrink(size * 0.25), icon, color);
     response.on_hover_text(tooltip)
@@ -87,7 +86,7 @@ pub fn tabs(ui: &mut egui::Ui, labels: &[&str], picked: usize) -> Option<usize> 
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
     ui.painter().line_segment(
         [bar.left_bottom(), bar.right_bottom()],
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, style::BORDER),
     );
     let mut left = bar.left();
     for (index, label) in labels.iter().enumerate() {
@@ -106,9 +105,9 @@ pub fn tabs(ui: &mut egui::Ui, labels: &[&str], picked: usize) -> Option<usize> 
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let selected = index == picked;
         let color = if selected || response.hovered() {
-            theme::TEXT
+            style::TEXT
         } else {
-            theme::TEXT_DIM
+            style::TEXT_DIM
         };
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, color);
@@ -117,7 +116,7 @@ pub fn tabs(ui: &mut egui::Ui, labels: &[&str], picked: usize) -> Option<usize> 
                 egui::pos2(rect.left() + 8.0, rect.bottom() - 2.5),
                 egui::pos2(rect.right() - 8.0, rect.bottom()),
             );
-            ui.painter().rect_filled(line, 1.0, theme::accent());
+            ui.painter().rect_filled(line, 1.0, style::accent());
         }
         if response.clicked() && !selected {
             clicked = Some(index);
