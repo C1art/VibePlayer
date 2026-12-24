@@ -108,12 +108,14 @@ dependencies = [
  "crossbeam",
  "cut",
  "eframe",
+ "egui",
  "embed-resource",
  "export",
  "library",
  "media",
  "playback",
  "render",
+ "style",
  "thumbnails",
  "update",
  "windows",
@@ -1318,6 +1320,7 @@ dependencies = [
  "cut",
  "serde",
  "serde_json",
+ "style",
 ]
 
 [[package]]

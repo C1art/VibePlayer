@@ -198,7 +198,7 @@ impl NativeWindow {
 
 /// Shows the app icon in `theme`'s colors on the window and, on Windows, wherever the shell
 /// shows VibePlayer's icon (its shortcuts and the videos it opens).
-pub fn show_app_icon(window: NativeWindow, theme: library::ColorTheme) {
+pub fn show_app_icon(window: NativeWindow, theme: style::ColorTheme) {
     #[cfg(windows)]
     app_icon::show(window.0, theme);
     #[cfg(not(windows))]

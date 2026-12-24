@@ -10,6 +10,7 @@ crossbeam.workspace = true
 cut.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+style.workspace = true
 
 [lints]
 workspace = true

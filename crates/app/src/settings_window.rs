@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use eframe::egui::{self, RichText};
-use library::{ColorTheme, Settings};
+use library::Settings;
+use style::ColorTheme;
 
 use crate::icons::Icon;
 use crate::os::{self, PendingDialog};

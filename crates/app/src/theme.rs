@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
-use library::ColorTheme;
+use style::ColorTheme;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(10, 10, 12);
 pub const PANEL: Color32 = Color32::from_rgb(24, 24, 28);
@@ -100,7 +100,12 @@ static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
 fn current() -> Palette {
     let index = CURRENT.load(Ordering::Relaxed);
-    palette(ColorTheme::ALL.get(index).copied().unwrap_or_default())
+    palette(
+        ColorTheme::ALL
+            .get(index)
+            .copied()
+            .unwrap_or(ColorTheme::Teal),
+    )
 }
 
 pub fn accent() -> Color32 {
@@ -229,7 +234,7 @@ pub fn apply(ctx: &egui::Context, theme: ColorTheme) {
 
 #[cfg(test)]
 mod tests {
-    use library::ColorTheme;
+    use style::ColorTheme;
 
     #[test]
     fn the_exe_icons_are_in_theme_order() {

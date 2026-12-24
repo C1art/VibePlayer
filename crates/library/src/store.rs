@@ -140,6 +140,15 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_color_keeps_loading_and_none_means_teal() {
+        let store = temp_store("color");
+        fs::create_dir_all(store.dir()).unwrap();
+        fs::write(store.dir().join(SETTINGS_FILE), r#"{"theme": "amber"}"#).unwrap();
+        assert_eq!(store.load_settings().theme, style::ColorTheme::Amber);
+        assert_eq!(Settings::default().theme, style::ColorTheme::Teal);
+    }
+
+    #[test]
     fn corrupt_files_fall_back_to_defaults() {
         let store = temp_store("corrupt");
         fs::create_dir_all(store.dir()).unwrap();
