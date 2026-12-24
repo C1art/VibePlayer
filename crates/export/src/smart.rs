@@ -59,7 +59,7 @@ impl SmartHead {
     pub fn new(demuxer: &Demuxer, plan: &CutPlan, until: Ticks) -> Result<SmartHead, ExportError> {
         smart_cut_support(&demuxer.info(), plan.stream).map_err(ExportError::SmartCut)?;
         let params = demuxer.stream_params(plan.stream)?;
-        let decoder = VideoDecoder::new(
+        let mut decoder = VideoDecoder::new(
             demuxer.stream_params(plan.stream)?,
             VideoOptions {
                 hardware: HardwareDecoding::Off,
@@ -68,6 +68,7 @@ impl SmartHead {
                 gpu: None,
             },
         )?;
+        decoder.aim_at(plan.range_in(Timebase::MICROS).0);
         let view = params.view();
         let (format, parameter_sets) = nal::stream_layout(&view.codec_name(), view.extradata());
         let frame_rate = demuxer

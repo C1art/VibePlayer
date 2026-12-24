@@ -97,6 +97,9 @@ fn run(setup: Setup) {
             } => {
                 worker.generation = generation;
                 worker.decoder.flush();
+                if let Some(target) = exact_target {
+                    worker.decoder.aim_at(target + worker.start_time);
+                }
                 worker.exact = exact_target.map(|target| ExactSeek { target, held: None });
                 Flow::Continue
             }

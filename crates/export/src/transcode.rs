@@ -97,10 +97,9 @@ impl VideoReencode {
             deinterlace: true,
             gpu: None,
         };
-        self.decoder = Some(VideoDecoder::new(
-            demuxer.stream_params(self.input)?,
-            options,
-        )?);
+        let mut decoder = VideoDecoder::new(demuxer.stream_params(self.input)?, options)?;
+        decoder.aim_at(piece.range().0);
+        self.decoder = Some(decoder);
         Ok(())
     }
 

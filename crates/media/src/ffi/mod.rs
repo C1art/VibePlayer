@@ -23,7 +23,7 @@ use ffmpeg_sys_next as sys;
 
 use crate::MediaError;
 
-pub use codec::{CodecContext, DecoderThreads, HwDevice, Received};
+pub use codec::{CodecContext, DecodedFrames, DecoderThreads, HwDevice, Received};
 pub use codec_params::CodecParams;
 #[cfg(windows)]
 pub use d3d11::{SurfacePool, adapter_index};

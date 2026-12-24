@@ -5,9 +5,10 @@ use std::mem;
 
 use cut::{Ticks, Timebase};
 
+use crate::approach::Approach;
 use crate::ffi::{
-    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, HwDevice, Packet, Received,
-    StreamParams, is_rgb_format, picture_args, pixel_format_name,
+    CodecContext, DecodedFrames, DecoderThreads, FilterGraph, FilterMedia, Frame, HwDevice, Packet,
+    Received, StreamParams, is_rgb_format, picture_args, pixel_format_name,
 };
 use crate::gpu::GpuPicture;
 use crate::replay::ReplayBuffer;
@@ -59,6 +60,8 @@ pub struct VideoDecoder {
     last_output: Option<Ticks>,
     /// How long the last frame that said so lasts, in stream ticks.
     frame_step: Ticks,
+    /// The way to a seek's target.
+    approach: Option<Approach>,
     /// After a fallback replays the GOP: frames up to here were given out already.
     skip_through: Option<Ticks>,
     /// The end of the stream was sent, so a decoder taking over must be drained too.
@@ -90,6 +93,7 @@ impl VideoDecoder {
             #[cfg(windows)]
             sharing: shared::Sharing::default(),
             last_output: None,
+            approach: None,
             frame_step: DEFAULT_FRAME_STEP.rescale(Timebase::MICROS, timebase),
             end_sent: false,
             skip_through: None,
@@ -105,12 +109,34 @@ impl VideoDecoder {
         self.skipped
     }
 
+    /// After a flush: only the frame shown at `target` (absolute microseconds) and those after
+    /// it are wanted. Others may be left out where that saves work.
+    pub fn aim_at(&mut self, target: Ticks) {
+        // The deinterlacer looks at the frames on either side of each.
+        if !self.stream_interlaced {
+            self.approach = Some(Approach::new(target));
+        }
+    }
+
     /// Feeds a packet, or `None` at the end of the stream. Returns `false` when frames must be
     /// received first; send the same packet again afterwards. Bad packets are skipped.
     pub fn send(&mut self, packet: Option<&Packet>) -> Result<bool, MediaError> {
         let hardware = self.codec.is_hardware();
+        let timebase = self.params.timebase();
+        let passes = (self.approach.as_mut().zip(packet))
+            .is_some_and(|(approach, packet)| approach.passes(packet.pts(), timebase));
+        let frames = if passes {
+            DecodedFrames::ReferencesOnly
+        } else {
+            DecodedFrames::All
+        };
+        let before = self.codec.set_decoded_frames(frames);
         match self.codec.send_packet(packet) {
             Ok(accepted) => {
+                if !accepted {
+                    // The packet before this one is still waiting to be decoded.
+                    self.codec.set_decoded_frames(before);
+                }
                 if accepted && packet.is_none() {
                     self.end_sent = true;
                 }
@@ -207,6 +233,7 @@ impl VideoDecoder {
         self.filter_drained = false;
         self.replay.clear();
         self.last_output = None;
+        self.approach = None;
         self.skip_through = None;
         self.end_sent = false;
     }

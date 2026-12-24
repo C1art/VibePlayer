@@ -3,9 +3,10 @@ use std::path::Path;
 
 use cut::{StreamIndex, Ticks, Timebase};
 
+use crate::approach::Approach;
 use crate::ffi::{
-    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, MasteringLuminance, Packet,
-    Received, is_rgb_format, picture_args,
+    CodecContext, DecodedFrames, DecoderThreads, FilterGraph, FilterMedia, Frame,
+    MasteringLuminance, Packet, Received, is_rgb_format, picture_args,
 };
 use crate::tone_map::ToneMap;
 use crate::{ColorInfo, ColorRange, Demuxer, Matrix, MediaError, Rotation, StreamKind};
@@ -161,6 +162,7 @@ impl ThumbnailExtractor {
     /// last frame, that one.
     pub fn extract_exact(&mut self, at: Ticks) -> Result<Option<RgbaImage>, MediaError> {
         let target = (at + self.origin).rescale(Timebase::MICROS, self.timebase);
+        let mut approach = Approach::new(at + self.origin);
         // A frame stamped a hair early still counts as the one on screen.
         let tolerance = Ticks(1_000).rescale(Timebase::MICROS, self.timebase);
         self.demuxer.seek_stream(self.stream, target)?;
@@ -175,6 +177,12 @@ impl ThumbnailExtractor {
                     if self.packet.stream_index() != self.stream {
                         continue;
                     }
+                    let passes = approach.passes(self.packet.pts(), self.timebase);
+                    self.codec.set_decoded_frames(if passes {
+                        DecodedFrames::ReferencesOnly
+                    } else {
+                        DecodedFrames::All
+                    });
                     if self.codec.send_packet(Some(&self.packet)).is_err() {
                         continue;
                     }

@@ -1,5 +1,6 @@
 //! Safe FFmpeg wrapper: probe, demux, decode, filter, remux.
 
+mod approach;
 mod audio;
 mod audio_edits;
 mod audio_target;

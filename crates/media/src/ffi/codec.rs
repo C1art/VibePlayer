@@ -70,6 +70,14 @@ pub enum DecoderThreads {
     One,
 }
 
+/// Which frames a video decoder bothers with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodedFrames {
+    All,
+    /// Not those no other frame refers to, where the decoder can tell; they never come out.
+    ReferencesOnly,
+}
+
 impl CodecContext {
     pub(super) fn allocate(codec: *const sys::AVCodec) -> Result<CodecContext, MediaError> {
         // SAFETY: `codec` is a valid codec or null; null allocates a generic context.
@@ -225,10 +233,26 @@ impl CodecContext {
         received(code, "avcodec_receive_packet")
     }
 
+    /// Sets which frames the next packets are decoded for, and returns what was set.
+    pub fn set_decoded_frames(&mut self, frames: DecodedFrames) -> DecodedFrames {
+        let discard = match frames {
+            DecodedFrames::All => sys::AVDiscard::AVDISCARD_DEFAULT,
+            DecodedFrames::ReferencesOnly => sys::AVDiscard::AVDISCARD_NONREF,
+        };
+        // SAFETY: the context is open; callers may change this field between packets.
+        let before = unsafe { std::mem::replace(&mut (*self.ptr.as_ptr()).skip_frame, discard) };
+        if before == sys::AVDiscard::AVDISCARD_NONREF {
+            DecodedFrames::ReferencesOnly
+        } else {
+            DecodedFrames::All
+        }
+    }
+
     /// Drops buffered frames, e.g. after a seek.
     pub fn flush(&mut self) {
         // SAFETY: the context is open.
         unsafe { sys::avcodec_flush_buffers(self.ptr.as_ptr()) };
+        self.set_decoded_frames(DecodedFrames::All);
     }
 
     pub(super) fn as_mut_ptr(&mut self) -> *mut sys::AVCodecContext {
