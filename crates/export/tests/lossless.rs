@@ -106,6 +106,23 @@ fn cover_art_survives_a_cut_that_starts_later() {
 
 #[test]
 #[ignore]
+fn an_unreadable_cover_is_left_behind() {
+    let mut bytes = std::fs::read(fixture("cover_art.mp4")).unwrap();
+    let png = bytes
+        .windows(4)
+        .position(|four| four == b"\x89PNG")
+        .unwrap();
+    bytes[png..png + 32].fill(0xFF);
+    let source = output("broken_cover.mp4");
+    std::fs::write(&source, bytes).unwrap();
+    let out = output("without_cover.mp4");
+    let changes = AudioEdits::default();
+    export(&source, &out, plan(&source, 0.0, 1.0), changes).unwrap();
+    assert_eq!(media::probe(&out).unwrap().streams.len(), 1);
+}
+
+#[test]
+#[ignore]
 fn removed_audio_leaves_only_the_other_streams_copied() {
     let source = fixture("multi_audio.mkv");
     let out = output("silent.mkv");

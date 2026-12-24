@@ -92,7 +92,7 @@ fn pollster_block<F: std::future::Future>(future: F) -> F::Output {
 fn corrupt_copy(source: &Path, seed: u64, out_dir: &Path) -> Option<PathBuf> {
     let mut bytes = std::fs::read(source).ok()?;
     let mut random = Random::new(seed);
-    let header = bytes.len().min(4096) as u64;
+    let header = (bytes.len() / 2).min(4096) as u64;
     for _ in 0..(bytes.len() / 2000).max(8) {
         let at = (header + random.below(bytes.len() as u64 - header)) as usize;
         bytes[at] = random.next() as u8;
@@ -117,7 +117,8 @@ fn corrupt_files_never_panic() {
                 let _ = thumbnails.extract(Ticks(500_000));
             }
             let mut player = Player::open(path.clone(), options(true), Instant::now());
-            let finished = drive(&mut player, Duration::from_secs(20), |p| {
+            // The longest fixture plays for 20 seconds.
+            let finished = drive(&mut player, Duration::from_secs(40), |p| {
                 p.has_ended() || matches!(p.state(), LoadState::Failed(_))
             });
             assert!(finished.is_some(), "{} hung", path.display());

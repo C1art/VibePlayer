@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cut::{StreamIndex, Ticks, Timebase};
-use media::{AudioEdits, Demuxer, GifStyle, MaxSize, StreamInfo, StreamKind};
+use media::{AudioEdits, Demuxer, GifStyle, MaxSize, StreamDetails, StreamInfo, StreamKind};
 
 use crate::ExportError;
 use crate::job::{MetadataKeep, OutputKind, OutputOptions, Segment, SizeLimit, SubtitleKeep};
@@ -22,6 +22,8 @@ pub(crate) fn wanted(
         // No format can be told about a codec FFmpeg doesn't know, such as the spatial audio
         // some phones record next to the ordinary track.
         StreamKind::Video | StreamKind::Audio if stream.codec == "none" => false,
+        // A cover too damaged to read; no format takes a picture without a size.
+        StreamKind::Video if stream.index != cut_on && has_no_size(stream) => false,
         _ if matches!(options.kind, OutputKind::Gif { .. }) => stream.index == cut_on,
         StreamKind::Video => options.kind != OutputKind::AudioOnly || is_attached_picture(stream),
         StreamKind::Audio => !audio.get(stream.index).is_removed(),
@@ -30,6 +32,10 @@ pub(crate) fn wanted(
         }
         StreamKind::Other => options.metadata == MetadataKeep::Keep,
     }
+}
+
+fn has_no_size(stream: &StreamInfo) -> bool {
+    matches!(&stream.details, StreamDetails::Video(video) if video.width == 0)
 }
 
 /// Every output stream, the merged track once.
