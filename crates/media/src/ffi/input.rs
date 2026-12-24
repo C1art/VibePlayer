@@ -64,6 +64,13 @@ impl InputContext {
             .unwrap_or_default()
     }
 
+    /// Whether the format's timestamps can jump partway, as in joined or edited streams.
+    pub fn may_jump(&self) -> bool {
+        // SAFETY: as in `format_name`.
+        unsafe { self.raw().iformat.as_ref() }
+            .is_some_and(|format| format.flags & sys::AVFMT_TS_DISCONT != 0)
+    }
+
     pub fn format_long_name(&self) -> String {
         // SAFETY: as in `format_name`.
         unsafe { self.raw().iformat.as_ref() }

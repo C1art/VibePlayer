@@ -8,6 +8,7 @@ use crossbeam::channel::{self, Receiver, SendTimeoutError, Sender};
 use cut::{StreamIndex, Ticks, Timebase};
 use media::{Demuxer, MediaInfo, Packet, StreamKind, SubtitleDecoder, VideoOptions};
 
+use crate::continuity::Continuity;
 use crate::messages::{
     AudioSelection, Command, DecodedVideo, Event, Opened, PacketMessage, Shared,
 };
@@ -60,6 +61,8 @@ struct Reader {
     commands: Receiver<Command>,
     events: Sender<Event>,
     generation: Generation,
+    /// Only for formats whose timestamps can jump.
+    continuity: Option<Continuity>,
     video: Route,
     audio: Route,
     subtitle: Option<(StreamIndex, SubtitleDecoder)>,
@@ -88,6 +91,7 @@ fn run(setup: ReaderSetup) {
     let video_size = info
         .video()
         .map_or((1920, 1080), |(_, video)| (video.width, video.height));
+    let continuity = demuxer.timestamps_may_jump().then(Continuity::default);
     let mut reader = Reader {
         demuxer,
         info,
@@ -95,6 +99,7 @@ fn run(setup: ReaderSetup) {
         commands: setup.commands,
         events: setup.events,
         generation: Generation::default(),
+        continuity,
         video: Route::none(),
         audio: Route::none(),
         subtitle: None,
@@ -288,6 +293,9 @@ impl Reader {
 
     fn seek(&mut self, generation: Generation, target: Ticks, exact: bool) {
         self.generation = generation;
+        if let Some(continuity) = &mut self.continuity {
+            continuity.reset();
+        }
         let start = self.info.start_time;
         if self.seek_demuxer(start + target).is_err() {
             let _ = self.demuxer.seek(start);
@@ -338,7 +346,36 @@ impl Reader {
         }
     }
 
+    /// Moves a packet from the file's time to the engine's, which never jumps.
+    fn restamp(&mut self, packet: &mut Packet) {
+        let Some(continuity) = &mut self.continuity else {
+            return;
+        };
+        let stream = packet.stream_index();
+        let times = (packet.pts(), packet.dts());
+        let (Some(time), Some(timebase)) = (times.1.or(times.0), self.demuxer.timebase(stream))
+        else {
+            return;
+        };
+        let time = time.rescale(timebase, Timebase::MICROS) - self.info.start_time;
+        let is_subtitle = self.subtitle.as_ref().is_some_and(|(s, _)| *s == stream);
+        let (offset, jump) = if is_subtitle {
+            (continuity.offset(), None)
+        } else {
+            continuity.place(stream, time)
+        };
+        if let Some(jump) = jump {
+            let _ = self.events.send(Event::Jump(self.generation, jump));
+        }
+        if offset != Ticks::ZERO {
+            let offset = offset.rescale(Timebase::MICROS, timebase);
+            let moved = |time: Option<Ticks>| time.map(|time| time + offset);
+            packet.set_timestamps(moved(times.0), moved(times.1));
+        }
+    }
+
     fn route(&mut self, packet: &mut Packet) {
+        self.restamp(packet);
         let stream = packet.stream_index();
         if let Some((subtitle_stream, decoder)) = &mut self.subtitle
             && *subtitle_stream == stream

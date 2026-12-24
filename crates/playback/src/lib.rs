@@ -6,6 +6,7 @@
 
 mod audio_worker;
 mod clock;
+mod continuity;
 mod error;
 mod frame_queue;
 mod messages;

@@ -16,11 +16,19 @@ struct Base {
     speed: Speed,
 }
 
+/// Samples without a break in them.
+struct Run {
+    /// Output frame index of the first one.
+    start: i64,
+    samples: Vec<f32>,
+}
+
 #[derive(Default)]
 struct Track {
-    /// Output frame index of the first buffered frame.
-    start: i64,
-    samples: VecDeque<f32>,
+    /// In order; the silence between them takes no memory, however long it is.
+    runs: VecDeque<Run>,
+    /// Where this track's samples so far end, whether or not they were handed out yet.
+    end: i64,
     seen: bool,
     ended: bool,
     weight: f32,
@@ -71,7 +79,8 @@ impl AudioMixer {
     /// Forgets everything buffered, e.g. after a seek.
     pub fn reset(&mut self) {
         for track in &mut self.tracks {
-            track.samples.clear();
+            track.runs.clear();
+            track.end = 0;
             track.seen = false;
             track.ended = false;
         }
@@ -96,35 +105,35 @@ impl AudioMixer {
         let Some(buffer) = self.tracks.get_mut(track) else {
             return;
         };
-        // Where this track's samples so far end, whether or not they were handed out yet.
-        let end = buffer.start + (buffer.samples.len() / channels) as i64;
-        let mut samples = samples;
-        let position = if !buffer.seen {
-            buffer.seen = true;
-            position
-        } else if position > end + tolerance {
-            // A gap in this track: silence until its next samples.
-            if !buffer.samples.is_empty() {
-                let gap = (position - end) as usize * channels;
-                buffer.samples.extend(std::iter::repeat_n(0.0, gap));
+        let (mut position, mut samples) = (position, samples);
+        if buffer.seen {
+            if position < buffer.end - self.rate {
+                // The timestamps went back: what was stamped after this point was wrong.
+                buffer.forget_from(position.max(cursor), channels);
             }
-            position
-        } else if position < end - tolerance {
-            // Overlaps what came before; keep the earlier samples.
-            let overlap = ((end - position) as usize * channels).min(samples.len());
-            samples = &samples[overlap..];
-            end
-        } else {
-            // Timestamps are often rounded (to milliseconds, by some muxers) while the samples
-            // run on without a break: play them back to back, never dropping or adding any.
-            end
-        };
-        // Samples from before the cursor were already handed out (as silence, for this track).
-        let late = ((cursor - position).max(0) as usize * channels).min(samples.len());
-        if buffer.samples.is_empty() {
-            buffer.start = position.max(cursor);
+            let end = buffer.end;
+            if position < end - tolerance {
+                // Overlaps what came before; keep the earlier samples.
+                let overlap = frames_to_samples(end - position, channels).min(samples.len());
+                samples = &samples[overlap..];
+                position = end;
+            } else if position <= end + tolerance {
+                // Timestamps are often rounded (to milliseconds, by some muxers) while the
+                // samples run on without a break: play them back to back, never dropping or
+                // adding any.
+                position = end;
+            }
         }
-        buffer.samples.extend(&samples[late..]);
+        buffer.seen = true;
+        buffer.end = position + (samples.len() / channels) as i64;
+        // Samples from before the cursor were already handed out (as silence, for this track).
+        let late = frames_to_samples(cursor - position, channels).min(samples.len());
+        if late < samples.len() {
+            buffer.runs.push_back(Run {
+                start: position.max(cursor),
+                samples: samples[late..].to_vec(),
+            });
+        }
     }
 
     /// Marks every track as ended, so whatever is buffered can be handed out.
@@ -144,11 +153,7 @@ impl AudioMixer {
             .tracks
             .iter()
             .map(|track| {
-                let end = if track.seen {
-                    track.start + (track.samples.len() / channels) as i64
-                } else {
-                    self.cursor
-                };
+                let end = if track.seen { track.end } else { self.cursor };
                 (end, track.ended)
             })
             .collect();
@@ -165,24 +170,25 @@ impl AudioMixer {
             return None;
         }
         let mut mixed = vec![0.0f32; frames * channels];
+        let until = self.cursor + frames as i64;
         for track in &mut self.tracks {
-            let skip =
-                ((self.cursor - track.start).max(0) as usize * channels).min(track.samples.len());
-            track.samples.drain(..skip);
-            track.start = track.start.max(self.cursor);
-            // A track whose samples start after this chunk adds nothing to it.
-            let offset = ((track.start - self.cursor) as usize * channels).min(mixed.len());
-            let available = track.samples.len().min(mixed.len() - offset);
-            if track.weight > 0.0 {
-                for (out, sample) in mixed[offset..offset + available]
-                    .iter_mut()
-                    .zip(track.samples.iter())
-                {
-                    *out += sample * track.weight;
+            while let Some(run) = track.runs.front() {
+                let run_end = run.start + (run.samples.len() / channels) as i64;
+                if run.start >= until {
+                    break;
                 }
+                if track.weight > 0.0 && run_end > self.cursor {
+                    let into = frames_to_samples(run.start - self.cursor, channels);
+                    let used = frames_to_samples(self.cursor - run.start, channels);
+                    for (out, sample) in mixed[into..].iter_mut().zip(&run.samples[used..]) {
+                        *out += sample * track.weight;
+                    }
+                }
+                if run_end > until {
+                    break;
+                }
+                track.runs.pop_front();
             }
-            track.samples.drain(..available);
-            track.start += (available / channels) as i64;
         }
         for sample in &mut mixed {
             *sample = sample.clamp(-1.0, 1.0);
@@ -227,6 +233,28 @@ impl AudioMixer {
         );
         base.pts + base.speed.wall_to_media(Ticks(wall))
     }
+}
+
+impl Track {
+    /// Drops the samples from output frame `position` on.
+    fn forget_from(&mut self, position: i64, channels: usize) {
+        while let Some(run) = self.runs.back_mut() {
+            if run.start < position {
+                let kept = frames_to_samples(position - run.start, channels);
+                run.samples.truncate(kept);
+                break;
+            }
+            self.runs.pop_back();
+        }
+        self.end = self.runs.back().map_or(position, |run| {
+            run.start + (run.samples.len() / channels) as i64
+        });
+    }
+}
+
+/// How many interleaved samples `frames` make; none when negative.
+fn frames_to_samples(frames: i64, channels: usize) -> usize {
+    usize::try_from(frames).unwrap_or(0) * channels
 }
 
 fn rounded_div(value: i128, divisor: i128) -> i64 {
@@ -340,6 +368,17 @@ mod tests {
         assert_eq!(out.len(), 25);
         assert!(out[5..20].iter().all(|&s| s == 0.0));
         assert!(out[20..].iter().all(|&s| s == 0.5));
+    }
+
+    #[test]
+    fn a_timestamp_far_ahead_does_not_silence_what_follows() {
+        let mut mixer = mixer(1);
+        mixer.push(0, millis(0), &[0.5; 5], Speed::NORMAL);
+        mixer.push(0, millis(9_000_000_000), &[0.5; 5], Speed::NORMAL);
+        mixer.push(0, millis(5), &[0.25; 5], Speed::NORMAL);
+        let mut expected = vec![0.5; 5];
+        expected.extend([0.25; 5]);
+        assert_eq!(drain(&mut mixer), expected);
     }
 
     #[test]

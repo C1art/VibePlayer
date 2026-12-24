@@ -69,11 +69,7 @@ impl VibePlayerApp {
     /// The time of the frame on screen, where a cut at the playhead goes.
     pub(crate) fn playhead(&self) -> Option<Ticks> {
         let player = &self.session.as_ref()?.player;
-        Some(
-            player
-                .current_frame()
-                .map_or(player.position(), |frame| frame.pts),
-        )
+        Some(player.frame_position().unwrap_or(player.position()))
     }
 
     pub(crate) fn split_here(&mut self) {

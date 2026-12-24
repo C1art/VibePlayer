@@ -5,6 +5,9 @@ use cut::{StreamIndex, Ticks, Timebase};
 use crate::ffi::{Discard, InputContext, Packet, StreamParams};
 use crate::{MediaError, MediaInfo, StreamKind};
 
+/// No picture waits longer than this between being decoded and shown.
+const LONGEST_REORDERING: Ticks = Ticks(10_000_000);
+
 /// Reads packets from a file.
 pub struct Demuxer {
     input: InputContext,
@@ -65,6 +68,7 @@ impl Demuxer {
                 .as_ref()
                 .is_none_or(|streams| streams.contains(&packet.stream_index()));
             if wanted {
+                self.repair_timestamps(packet);
                 return Ok(true);
             }
         }
@@ -73,6 +77,29 @@ impl Demuxer {
     /// Repositions to the last keyframe at or before `target` (microseconds).
     pub fn seek(&mut self, target: Ticks) -> Result<(), MediaError> {
         self.input.seek(None, target)
+    }
+
+    /// Whether the format's timestamps can jump partway, as in joined or edited streams.
+    pub fn timestamps_may_jump(&self) -> bool {
+        self.input.may_jump()
+    }
+
+    /// Broadcast formats carry timestamps in the open, where a damaged one can say a packet
+    /// shows hours after it is decoded, and everything after it would wait.
+    fn repair_timestamps(&self, packet: &mut Packet) {
+        if !self.timestamps_may_jump() {
+            return;
+        }
+        let Some((pts, dts)) = packet.pts().zip(packet.dts()) else {
+            return;
+        };
+        let timebase = self
+            .timebase(packet.stream_index())
+            .unwrap_or(Timebase::MICROS);
+        let longest = LONGEST_REORDERING.rescale(Timebase::MICROS, timebase);
+        if pts < dts || pts - dts > longest {
+            packet.set_timestamps(Some(dts), Some(dts));
+        }
     }
 
     pub(crate) fn input(&self) -> &InputContext {

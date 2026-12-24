@@ -6,6 +6,7 @@ use crossbeam::atomic::AtomicCell;
 use cut::{StreamIndex, Ticks};
 use media::{AudioEdits, MediaInfo, Packet, Speed, StreamKind, StreamParams, Subtitle, VideoFrame};
 
+use crate::continuity::Jump;
 use crate::{AnchorPair, Generation, PlaybackError};
 
 /// Sent from the reader to a decoder thread, in file order.
@@ -51,6 +52,8 @@ pub(crate) enum Event {
     Subtitle(Generation, Subtitle),
     VideoEnded(Generation),
     AudioEnded(Generation),
+    /// The file's timestamps jump from here on.
+    Jump(Generation, Jump),
 }
 
 /// Which audio tracks play.
