@@ -9,7 +9,8 @@ use crate::{ColorInfo, MediaError, RgbaImage};
 /// How a GIF is drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GifStyle {
-    pub frame_rate: u32,
+    /// `None` keeps the source's timing.
+    pub frame_rate: Option<u32>,
     /// From [`crate::gif_palette`].
     pub palette: RgbaImage,
 }
@@ -42,9 +43,12 @@ impl GifPainter {
             "rgba"
         };
         self.tone_map = tone_map;
+        let rate = match self.style.frame_rate {
+            Some(rate) => format!("fps={},", rate.max(1)),
+            None => String::new(),
+        };
         format!(
-            "fps={},scale={}:flags=bicubic+accurate_rnd+full_chroma_int,format={format}",
-            self.style.frame_rate.max(1),
+            "{rate}scale={}:flags=bicubic+accurate_rnd+full_chroma_int,format={format}",
             color.scale_input()
         )
     }

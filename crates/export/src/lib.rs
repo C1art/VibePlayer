@@ -26,7 +26,7 @@ pub use audio_format::AudioFormat;
 pub use error::ExportError;
 pub use job::{
     AudioSpan, ExportJob, ExportRequest, ExportResult, LoudnessChange, MetadataKeep, OutputKind,
-    OutputOptions, PieceLayout, Progress, Segment, SizeLimit, SubtitleKeep, run,
+    OutputOptions, PictureHandling, PieceLayout, Progress, Segment, SizeLimit, SubtitleKeep, run,
 };
 pub use naming::{suggested_output, unique_path};
 pub use remux::rewritten_losslessly;

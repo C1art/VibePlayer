@@ -169,11 +169,6 @@ impl VideoTranscoder {
         self.encoder
     }
 
-    /// Whether the GPU encodes.
-    pub fn is_hardware(&self) -> bool {
-        !self.encoder.starts_with("lib")
-    }
-
     pub(crate) fn codec_mut(&mut self) -> &mut CodecContext {
         &mut self.codec
     }

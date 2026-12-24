@@ -141,7 +141,7 @@ pub(crate) fn remux(
                 max_size: max_size(options),
                 quality: request.quality,
                 bit_rate: target_bit_rate(source, &info, audio, options, segments, reencodes),
-                gif: gif_style(source, &demuxer, segments, options)?,
+                gif: gif_style(source, &demuxer, segments, options, extension)?,
             };
             let reencode = VideoReencode::open(
                 &demuxer,

@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use cut::{Crop, Ticks};
-use export::{OutputKind, OutputOptions, Segment, smart_cut_support};
+use cut::{Crop, Ticks, Timebase};
+use export::{OutputKind, OutputOptions, PictureHandling, Segment, smart_cut_support};
 use media::{AudioEdits, ColorRange, Matrix, Speed, ThumbnailExtractor};
 
 mod common;
@@ -29,11 +29,11 @@ fn assert_color(actual: [u8; 3], expected: [u8; 3], tolerance: u8, what: &str) {
     assert!(close, "{what}: {actual:?} instead of {expected:?}");
 }
 
-fn export(source: &Path, out: &Path, segment: Segment, options: OutputOptions) {
+fn export(source: &Path, out: &Path, segments: Vec<Segment>, options: OutputOptions) {
     let request = export::ExportRequest {
         source: source.to_path_buf(),
         output: out.to_path_buf(),
-        files: vec![vec![segment]],
+        files: vec![segments],
         audio: AudioEdits::default(),
         quality: cut::VideoQuality::High,
         options,
@@ -66,7 +66,7 @@ fn re_encoded_video_keeps_its_colors_and_names_them() {
             height: 60,
         });
         segment.speed = Speed::from_percent(150);
-        export(&source, &out, segment, OutputOptions::default());
+        export(&source, &out, vec![segment], OutputOptions::default());
         assert_color(color_of(&out), GREEN, 2, name);
         let info = media::probe(&out).unwrap();
         let color = info.video().unwrap().1.color;
@@ -91,13 +91,45 @@ fn gifs_keep_the_colors() {
             ..OutputOptions::default()
         };
         let segment = Segment::plain(plan(&source, 0.0, 0.8));
-        export(&source, &out, segment, options);
+        export(&source, &out, vec![segment], options);
         assert_color(color_of(&out), expected, 3, name);
     };
     for name in FLAT {
         gif(name, GREEN);
     }
     gif("hdr_white.mkv", [194; 3]);
+}
+
+/// Its frames can't be copied from anywhere but the start, nor into other formats.
+#[test]
+#[ignore = "decodes media"]
+fn a_gif_is_cut_joined_and_converted_by_redrawing_it() {
+    let video = fixture("full_range.mp4");
+    let source = output("source.gif");
+    let gif = OutputOptions {
+        kind: OutputKind::Gif {
+            frame_rate: 10,
+            long_side: 160,
+        },
+        ..OutputOptions::default()
+    };
+    let whole = Segment::plain(plan(&video, 0.0, 2.0));
+    export(&video, &source, vec![whole], gif);
+    for name in ["cut.gif", "cut.mp4"] {
+        let out = output(name);
+        let options = OutputOptions {
+            picture: PictureHandling::Reencode,
+            ..OutputOptions::default()
+        };
+        let pieces = [(0.3, 0.8), (1.1, 1.8)]
+            .map(|(start, end)| Segment::plain(plan(&source, start, end)))
+            .to_vec();
+        export(&source, &out, pieces, options);
+        assert_color(color_of(&out), GREEN, 3, name);
+        let duration = media::probe(&out).unwrap().duration.unwrap();
+        let seconds = duration.display_seconds(Timebase::MICROS);
+        assert!((seconds - 1.2).abs() < 0.11, "{name}: {seconds} s");
+    }
 }
 
 #[test]

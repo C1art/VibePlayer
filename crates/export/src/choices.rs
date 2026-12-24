@@ -110,14 +110,18 @@ fn is_lossless(codec: &str) -> bool {
     codec.starts_with("pcm_") || matches!(codec, "flac" | "alac" | "wavpack" | "tta")
 }
 
+/// How to draw a GIF, whether asked for or because the source is one that has to be re-encoded.
 pub(crate) fn gif_style(
     source: &Path,
     demuxer: &Demuxer,
     segments: &[Segment],
     options: &OutputOptions,
+    extension: &str,
 ) -> Result<Option<GifStyle>, ExportError> {
-    let OutputKind::Gif { frame_rate, .. } = options.kind else {
-        return Ok(None);
+    let frame_rate = match options.kind {
+        OutputKind::Gif { frame_rate, .. } => Some(frame_rate),
+        _ if extension.eq_ignore_ascii_case("gif") => None,
+        _ => return Ok(None),
     };
     Ok(Some(GifStyle {
         frame_rate,

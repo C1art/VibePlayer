@@ -34,6 +34,7 @@ pub struct ExportRequest {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputOptions {
     pub kind: OutputKind,
+    pub picture: PictureHandling,
     /// On top of the source's own turn. Copied video is only tagged with it.
     pub turn: Rotation,
     pub size: SizeLimit,
@@ -43,6 +44,15 @@ pub struct OutputOptions {
     pub metadata: MetadataKeep,
     pub subtitles: SubtitleKeep,
     pub audio_format: AudioFormat,
+}
+
+/// What happens to the video when nothing done to it needs a re-encode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureHandling {
+    #[default]
+    Copy,
+    /// For video whose packets can't stand in a cut or another file, such as a GIF's.
+    Reencode,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,7 +101,9 @@ pub enum SubtitleKeep {
 impl OutputOptions {
     /// Whether the whole video is re-encoded whatever the pieces do.
     pub fn reencodes_video(&self) -> bool {
-        self.size != SizeLimit::Original || matches!(self.kind, OutputKind::Gif { .. })
+        self.size != SizeLimit::Original
+            || self.picture == PictureHandling::Reencode
+            || matches!(self.kind, OutputKind::Gif { .. })
     }
 
     /// The encoder `source` is re-encoded with, when a format is chosen.

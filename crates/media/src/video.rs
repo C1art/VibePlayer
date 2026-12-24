@@ -342,8 +342,9 @@ impl VideoDecoder {
         self.skip_through = None;
         self.last_output = Some(stream_pts);
         let mut color = frame.color().or(self.stream_color).resolved(frame.height());
-        if color.matrix == Matrix::Rgb {
-            // `build_filter` had it converted; the stream's own tag no longer holds.
+        let was_rgb = (self.filter.as_ref()).is_some_and(|f| is_rgb_format(f.key.format));
+        if was_rgb || color.matrix == Matrix::Rgb {
+            // `build_filter` had it converted; the stream's own tag, if any, no longer holds.
             color.matrix = Matrix::Bt709;
             color.range = ColorRange::Full;
         }

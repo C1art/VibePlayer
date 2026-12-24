@@ -3,7 +3,9 @@
 
 use std::sync::OnceLock;
 
-use ::export::{AudioFormat, MetadataKeep, OutputKind, OutputOptions, SizeLimit, SubtitleKeep};
+use ::export::{
+    AudioFormat, MetadataKeep, OutputKind, OutputOptions, PictureHandling, SizeLimit, SubtitleKeep,
+};
 use library::{AudioFormatChoice, ContainerChoice, OutputChoice, SizeChoice};
 
 use super::Editor;
@@ -98,6 +100,22 @@ impl Editor {
         !self.cuts_on_audio() && (self.reencodes() || self.output_options().reencodes_video())
     }
 
+    /// Whether the source is a GIF that copying can't export. Each of its frames only paints over
+    /// the one before, from the very first on; it can't be tagged as turned, and other formats
+    /// don't take it.
+    pub fn redraws_gif(&self) -> bool {
+        self.is_gif
+            && self.output_choice() == OutputChoice::Video
+            && (self.state.turn != media::Rotation::None
+                || self.output_extension().is_some()
+                || self.starts_later_or_joins())
+    }
+
+    /// Whether a GIF comes out as one again, which has no quality or bit rate to pick.
+    pub fn writes_gif(&self) -> bool {
+        self.is_gif && self.output_extension().is_none()
+    }
+
     /// Whether scaling the picture to `lines` on its shorter side makes it smaller; nothing is
     /// scaled up.
     pub fn is_smaller(&self, lines: u32) -> bool {
@@ -110,6 +128,7 @@ impl Editor {
     pub fn size_choice(&self) -> SizeChoice {
         match self.choices.size {
             SizeChoice::Lines(lines) if !self.is_smaller(lines) => SizeChoice::Original,
+            SizeChoice::FileSize if self.writes_gif() => SizeChoice::Original,
             other => other,
         }
     }
@@ -134,6 +153,11 @@ impl Editor {
         };
         OutputOptions {
             kind,
+            picture: if self.redraws_gif() {
+                PictureHandling::Reencode
+            } else {
+                PictureHandling::Copy
+            },
             turn: self.state.turn,
             size,
             audio_shift: if self.audio_only {

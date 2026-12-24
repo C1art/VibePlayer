@@ -163,7 +163,9 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
             sizes.push((SizeChoice::Lines(lines), format!("{lines}p")));
         }
     }
-    sizes.push((SizeChoice::FileSize, "Fit a file size".to_owned()));
+    if !editor.writes_gif() {
+        sizes.push((SizeChoice::FileSize, "Fit a file size".to_owned()));
+    }
     let labels: Vec<&str> = sizes.iter().map(|(_, label)| label.as_str()).collect();
     let picked = sizes
         .iter()
@@ -171,7 +173,8 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     changed |= pick(ui, "Size", &labels, picked, |index| {
         editor.choices.size = sizes[index].0;
     });
-    if editor.choices.size == SizeChoice::FileSize {
+    let fits_file_size = editor.size_choice() == SizeChoice::FileSize;
+    if fits_file_size {
         ui.horizontal(|ui| {
             ui.add_space(LABEL_WIDTH + 8.0);
             ui.label("Under");
@@ -185,7 +188,7 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         });
     }
     let reencoded = editor.reencodes_any_video();
-    if reencoded && editor.choices.size != SizeChoice::FileSize {
+    if reencoded && !fits_file_size && !editor.writes_gif() {
         let picked = VideoQuality::ALL
             .iter()
             .position(|&quality| quality == editor.quality);

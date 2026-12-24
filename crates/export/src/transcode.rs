@@ -52,8 +52,8 @@ impl VideoReencode {
     ) -> Result<VideoReencode, ExportError> {
         let params = demuxer.stream_params(input)?;
         let input_timebase = params.timebase();
-        let rate = match &look.gif {
-            Some(gif) => (i32::try_from(gif.frame_rate).unwrap_or(15).max(1), 1),
+        let rate = match look.gif.as_ref().and_then(|gif| gif.frame_rate) {
+            Some(rate) => (i32::try_from(rate).unwrap_or(15).max(1), 1),
             None => output_rate(frame_rate, slowest),
         };
         let settings = TranscodeSettings {

@@ -83,6 +83,14 @@ fn video(editor: &Editor) -> Option<Status> {
     if editor.output_options().size != ::export::SizeLimit::Original {
         reasons.push("size");
     }
+    if reasons.is_empty() && editor.redraws_gif() {
+        let text = if editor.writes_gif() {
+            "The GIF is redrawn: only its end can be cut without that."
+        } else {
+            "Video is re-encoded for the new format."
+        };
+        return Some(Status::new(text, theme::smart()));
+    }
     if reasons.is_empty() {
         let text = if editor.turn() == media::Rotation::None {
             "Video is copied: no quality loss."
