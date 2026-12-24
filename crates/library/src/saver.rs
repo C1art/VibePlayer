@@ -1,8 +1,12 @@
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crossbeam::channel::{self, Sender};
 
 use crate::{History, Settings, Store};
+
+/// How long to gather changes before writing them: dragging the volume makes dozens.
+const SETTLE: Duration = Duration::from_millis(500);
 
 enum SaveRequest {
     Settings(Settings),
@@ -25,13 +29,19 @@ impl Saver {
                 // Only the newest pending snapshot of each kind matters.
                 let mut latest_settings = None;
                 let mut latest_history = None;
-                let mut flushes = Vec::new();
-                for request in std::iter::once(request).chain(receiver.try_iter()) {
+                let mut flush = None;
+                let write_at = Instant::now() + SETTLE;
+                let mut next = Some(request);
+                while let Some(request) = next {
                     match request {
                         SaveRequest::Settings(settings) => latest_settings = Some(settings),
                         SaveRequest::History(history) => latest_history = Some(history),
-                        SaveRequest::Flush(done) => flushes.push(done),
+                        SaveRequest::Flush(done) => {
+                            flush = Some(done);
+                            break;
+                        }
                     }
+                    next = receiver.recv_deadline(write_at).ok();
                 }
                 if let Some(settings) = latest_settings {
                     let _ = store.save_settings(&settings);
@@ -39,7 +49,7 @@ impl Saver {
                 if let Some(history) = latest_history {
                     let _ = store.save_history(&history);
                 }
-                for done in flushes {
+                if let Some(done) = flush {
                     let _ = done.send(());
                 }
             }

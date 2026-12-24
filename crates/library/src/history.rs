@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use cut::{Crop, Ticks, Timebase};
 use serde::{Deserialize, Serialize};
 
+use crate::lenient::readable_entries;
+
 pub(crate) const HISTORY_VERSION: u32 = 1;
 const MAX_RECENTS: usize = 20;
 const MAX_RESUME_ENTRIES: usize = 300;
@@ -17,8 +19,11 @@ const RESUME_MARGIN_MICROS: i64 = 15_000_000;
 #[serde(default)]
 pub struct History {
     pub version: u32,
+    #[serde(deserialize_with = "readable_entries")]
     pub recents: Vec<RecentFile>,
+    #[serde(deserialize_with = "readable_entries")]
     pub resume: Vec<ResumeEntry>,
+    #[serde(deserialize_with = "readable_entries")]
     pub cut_sessions: Vec<CutSession>,
 }
 
@@ -193,6 +198,11 @@ impl CutSession {
     }
 }
 
+/// JSON holds only valid Unicode; one path that isn't would keep the whole history from saving.
+fn can_be_saved(path: &Path) -> bool {
+    path.to_str().is_some()
+}
+
 impl Default for History {
     fn default() -> History {
         History {
@@ -206,6 +216,9 @@ impl Default for History {
 
 impl History {
     pub fn add_recent(&mut self, path: &Path, now: u64) {
+        if !can_be_saved(path) {
+            return;
+        }
         self.recents.retain(|recent| recent.path != path);
         self.recents.insert(
             0,
@@ -242,7 +255,8 @@ impl History {
         let Some(duration) = duration else {
             return;
         };
-        let resumable = duration.0 >= MIN_RESUMABLE_MICROS
+        let resumable = can_be_saved(path)
+            && duration.0 >= MIN_RESUMABLE_MICROS
             && position.0 >= RESUME_MARGIN_MICROS
             && position.0 <= duration.0 - RESUME_MARGIN_MICROS;
         if !resumable {
@@ -266,6 +280,9 @@ impl History {
     }
 
     pub fn save_cut_session(&mut self, session: CutSession) {
+        if !can_be_saved(&session.path) {
+            return;
+        }
         self.cut_sessions
             .retain(|existing| existing.path != session.path);
         self.cut_sessions.insert(0, session);

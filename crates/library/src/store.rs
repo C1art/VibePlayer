@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -6,7 +7,7 @@ use serde::de::DeserializeOwned;
 
 use crate::history::HISTORY_VERSION;
 use crate::settings::SETTINGS_VERSION;
-use crate::{History, LibraryError, Settings};
+use crate::{History, LibraryError, Settings, lenient};
 
 const SETTINGS_FILE: &str = "settings.json";
 const HISTORY_FILE: &str = "history.json";
@@ -65,12 +66,13 @@ impl Store {
         self.save(HISTORY_FILE, history)
     }
 
-    fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+    fn load<T: Default + Serialize + DeserializeOwned>(&self, name: &str) -> Option<T> {
         let text = fs::read_to_string(self.dir.join(name)).ok()?;
-        serde_json::from_str(&text).ok()
+        lenient::from_json(&text)
     }
 
-    /// Writes to a temporary file first so a crash never leaves a half-written file.
+    /// Writes to a temporary file first so a crash never leaves a half-written file, and to
+    /// the disk itself before the rename, or a power cut could leave an empty one.
     fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<(), LibraryError> {
         let io = |path: &Path| {
             let path = path.to_path_buf();
@@ -83,7 +85,12 @@ impl Store {
             path: path.clone(),
             error,
         })?;
-        fs::write(&temp, json).map_err(io(&temp))?;
+        let write = || {
+            let mut file = fs::File::create(&temp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()
+        };
+        write().map_err(io(&temp))?;
         fs::rename(&temp, &path).map_err(io(&path))
     }
 }
@@ -154,6 +161,38 @@ mod tests {
         fs::create_dir_all(store.dir()).unwrap();
         fs::write(store.dir().join(SETTINGS_FILE), "{not json").unwrap();
         assert_eq!(store.load_settings(), Settings::default());
+    }
+
+    #[test]
+    fn a_field_that_does_not_fit_costs_only_itself() {
+        let store = temp_store("one-bad-field");
+        fs::create_dir_all(store.dir()).unwrap();
+        fs::write(
+            store.dir().join(SETTINGS_FILE),
+            r#"{"volume": 30, "theme": "a color from the future",
+                "editor": {"smart_cut": true, "video_quality": 7}}"#,
+        )
+        .unwrap();
+        let settings = store.load_settings();
+        assert_eq!(settings.volume, 30);
+        assert_eq!(settings.theme, Settings::default().theme);
+        assert!(settings.editor.smart_cut);
+    }
+
+    #[test]
+    fn a_damaged_history_entry_leaves_the_others() {
+        let store = temp_store("one-bad-entry");
+        fs::create_dir_all(store.dir()).unwrap();
+        fs::write(
+            store.dir().join(HISTORY_FILE),
+            r#"{"recents": [{"path": 5}, {"path": "a.mp4", "opened_at": 1}],
+                "cut_sessions": [{"path": "a.mp4", "timebase": {"num": 1, "den": 0},
+                    "start": 0, "end": 5, "saved_at": 0}]}"#,
+        )
+        .unwrap();
+        let history = store.load_history();
+        assert_eq!(history.recents.len(), 1);
+        assert!(history.cut_sessions.is_empty());
     }
 
     #[test]
