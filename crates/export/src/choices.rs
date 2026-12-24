@@ -9,7 +9,7 @@ use crate::ExportError;
 use crate::job::{MetadataKeep, OutputKind, OutputOptions, Segment, SizeLimit, SubtitleKeep};
 use crate::merge::MergedAudio;
 use crate::remux::{DEFAULT_AUDIO_BIT_RATE, Output, is_attached_picture};
-use crate::sizing::video_bit_rate_for;
+use crate::sizing::{measured_bit_rate, video_bit_rate_for};
 
 /// Whether the options keep `stream` in the output at all.
 pub(crate) fn wanted(
@@ -56,12 +56,15 @@ pub(crate) fn max_size(options: &OutputOptions) -> Option<MaxSize> {
     }
 }
 
-/// The video bit rate that makes each file about the size asked for, if one was.
+/// The video bit rate that makes each file about the size asked for, if one was. Audio takes
+/// its share first: `reencoded` says which tracks aren't copied.
 pub(crate) fn target_bit_rate(
+    source: &Path,
     info: &media::MediaInfo,
     audio: &AudioEdits,
     options: &OutputOptions,
     segments: &[Segment],
+    reencoded: impl Fn(&StreamInfo) -> bool,
 ) -> Option<u64> {
     let SizeLimit::FileSize(bytes) = options.size else {
         return None;
@@ -76,12 +79,32 @@ pub(crate) fn target_bit_rate(
             .rescale(segment.plan.timebase, Timebase::MICROS);
         total + segment.speed.media_to_wall(length)
     });
-    let audio_bit_rate: u64 = info
+    let merges = !MergedAudio::inputs(info, audio).is_empty();
+    let bit_rate = |stream: &StreamInfo| {
+        if (merges || reencoded(stream)) && !is_lossless(&stream.codec) {
+            return options.audio_bit_rate(stream.bit_rate);
+        }
+        // Matroska doesn't say; a guess could miss the size by the whole audio track.
+        stream
+            .bit_rate
+            .or_else(|| measured_bit_rate(source, stream.index, &segments.first()?.plan))
+            .unwrap_or(DEFAULT_AUDIO_BIT_RATE)
+    };
+    let kept = info
         .streams_of(StreamKind::Audio)
         .filter(|stream| !audio.get(stream.index).is_removed())
-        .map(|stream| stream.bit_rate.unwrap_or(DEFAULT_AUDIO_BIT_RATE))
-        .sum();
+        .map(bit_rate);
+    let audio_bit_rate = if merges {
+        kept.max().unwrap_or(0)
+    } else {
+        kept.sum()
+    };
     Some(video_bit_rate_for(bytes, duration, audio_bit_rate))
+}
+
+/// Whether re-encoding in the same codec takes about as much room as the source did.
+fn is_lossless(codec: &str) -> bool {
+    codec.starts_with("pcm_") || matches!(codec, "flac" | "alac" | "wavpack" | "tta")
 }
 
 pub(crate) fn gif_style(

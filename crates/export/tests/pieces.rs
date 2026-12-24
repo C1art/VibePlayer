@@ -1,7 +1,9 @@
 //! Exports of several kept pieces, joined or as separate files. Run with
 //! `cargo test -p export -- --ignored`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cut::{CutPlan, Ticks, Timebase, TrimRequest};
@@ -10,19 +12,7 @@ use media::{
     AudioEdits, Demuxer, HardwareDecoding, Packet, StreamKind, VideoDecoder, VideoOptions,
 };
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(name)
-}
-
-fn output(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibeplayer-pieces-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
-}
+use common::{fixture, output};
 
 /// A lossless plan of the cut-on stream (video, or audio for audio files), or a smart one.
 fn plan(source: &Path, start: f64, end: f64, smart: bool) -> CutPlan {

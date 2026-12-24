@@ -1,7 +1,9 @@
 //! Exports that re-encode the whole video: crop and speed. Run with
 //! `cargo test -p export -- --ignored`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cut::{Crop, CutPlan, Ticks, Timebase, TrimRequest, VideoQuality};
@@ -11,19 +13,7 @@ use media::{
     VideoOptions,
 };
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(name)
-}
-
-fn output(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibeplayer-transcode-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
-}
+use common::{fixture, output};
 
 /// A lossless plan of the video from `start` to `end` seconds, as the editor makes one.
 fn plan(source: &Path, start: f64, end: f64) -> CutPlan {

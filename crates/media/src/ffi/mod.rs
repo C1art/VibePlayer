@@ -34,14 +34,14 @@ pub use params::StreamParams;
 pub use subtitle::RawSubtitleRect;
 pub use video_encode::VideoEncoderSpec;
 
-/// Lowers FFmpeg's own logging (errors only in debug builds, nothing in release); problems
-/// are reported through our own types.
 /// The FFmpeg build's version string, e.g. `n8.1`.
 pub fn version() -> String {
     // SAFETY: av_version_info returns a static NUL-terminated string.
     unsafe { string_from(sys::av_version_info()) }.unwrap_or_default()
 }
 
+/// Lowers FFmpeg's own logging (errors only in debug builds, nothing in release); problems
+/// are reported through our own types.
 pub fn quiet_logging() {
     let level = if cfg!(debug_assertions) {
         sys::AV_LOG_ERROR
@@ -144,6 +144,21 @@ pub(crate) fn sample_format_name(format: c_int) -> Option<String> {
     let format = sample_format(format)?;
     // SAFETY: av_get_sample_fmt_name returns a static string or null.
     unsafe { string_from(sys::av_get_sample_fmt_name(format)) }
+}
+
+/// How many channels a layout FFmpeg describes as `description` has, e.g. 6 for `5.1(side)`.
+pub(crate) fn layout_channels(description: &str) -> Option<u16> {
+    let description = c_string(description).ok()?;
+    // SAFETY: a zeroed layout is what av_channel_layout_from_string expects to fill in; it is
+    // uninitialized after, whether or not the text was understood.
+    let channels = unsafe {
+        let mut layout: sys::AVChannelLayout = std::mem::zeroed();
+        let code = sys::av_channel_layout_from_string(&mut layout, description.as_ptr());
+        let channels = (code >= 0).then_some(layout.nb_channels);
+        sys::av_channel_layout_uninit(&mut layout);
+        channels
+    }?;
+    u16::try_from(channels).ok().filter(|&count| count > 0)
 }
 
 /// # Safety

@@ -163,6 +163,12 @@ const PLAYBACK_LAYOUTS: [(u16, &str); 9] = [
     (12, "7.1.4"),
 ];
 
+/// The channels of a layout without a name, which FFmpeg takes only spelled out.
+const CHANNELS_IN_ORDER: [&str; 18] = [
+    "FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR",
+    "TBL", "TBC", "TBR",
+];
+
 /// The sample format, rate and channel layout audio must come out in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AudioTarget {
@@ -183,7 +189,10 @@ impl AudioTarget {
             .iter()
             .find(|(count, _)| *count == channels)
             .map_or_else(
-                || format!("{}c", channels.max(1)),
+                || {
+                    let named = CHANNELS_IN_ORDER.iter().take(usize::from(channels.max(1)));
+                    named.copied().collect::<Vec<_>>().join("+")
+                },
                 |(_, name)| (*name).into(),
             );
         AudioTarget {
@@ -195,12 +204,7 @@ impl AudioTarget {
     }
 
     pub fn channel_count(&self) -> u16 {
-        PLAYBACK_LAYOUTS
-            .iter()
-            .find(|(_, name)| *name == self.layout)
-            .map(|(count, _)| *count)
-            .or_else(|| self.layout.strip_suffix('c')?.parse().ok())
-            .unwrap_or(2)
+        crate::ffi::layout_channels(&self.layout).unwrap_or(2)
     }
 }
 
@@ -455,11 +459,25 @@ mod tests {
 
     #[test]
     fn playback_layouts_have_the_device_channel_count() {
-        for channels in 1..=16 {
+        for channels in 1..=18 {
             assert_eq!(
                 AudioTarget::playback(48_000, channels).channel_count(),
                 channels
             );
+        }
+    }
+
+    #[test]
+    fn surround_layouts_count_all_their_channels() {
+        let mut target = AudioTarget::playback(48_000, 2);
+        for (layout, channels) in [
+            ("5.1(side)", 6),
+            ("5.0", 5),
+            ("7.1(wide)", 8),
+            ("3 channels", 3),
+        ] {
+            target.layout = layout.into();
+            assert_eq!(target.channel_count(), channels, "{layout}");
         }
     }
 

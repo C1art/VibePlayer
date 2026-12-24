@@ -117,6 +117,16 @@ pub(crate) fn remux(
             Ok(Decibels(0))
         }
     };
+    let reencodes = |stream: &StreamInfo| {
+        joined
+            || speed_changed
+            || options.reencodes_audio()
+            || options.converts_audio(&stream.codec)
+            || segments
+                .iter()
+                .any(|segment| segment.changes_level(stream.index))
+            || rewritten_losslessly(&info, stream)
+    };
     for stream in &info.streams {
         let Some(input_timebase) = stream.timebase else {
             outputs.push(None);
@@ -130,7 +140,7 @@ pub(crate) fn remux(
                 turn: options.turn,
                 max_size: max_size(options),
                 quality: request.quality,
-                bit_rate: target_bit_rate(&info, audio, options, segments),
+                bit_rate: target_bit_rate(source, &info, audio, options, segments, reencodes),
                 gif: gif_style(source, &demuxer, segments, options)?,
             };
             let reencode = VideoReencode::open(
@@ -171,16 +181,7 @@ pub(crate) fn remux(
                 slot,
                 input_timebase,
             })
-        } else if stream.kind == StreamKind::Audio
-            && (joined
-                || speed_changed
-                || options.reencodes_audio()
-                || options.converts_audio(&stream.codec)
-                || segments
-                    .iter()
-                    .any(|segment| segment.changes_level(stream.index))
-                || rewritten_losslessly(&info, stream))
-        {
+        } else if stream.kind == StreamKind::Audio && reencodes(stream) {
             reencoded_audio = true;
             let mut reencode = Reencode::open(
                 &demuxer,

@@ -91,6 +91,13 @@ ff -f lavfi -i "sine=frequency=440:sample_rate=16000:duration=3" -ac 2 tone.wav
 ff -f lavfi -i "$tone:duration=2" -af "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0" \
   -c:a aac -b:a 96k surround.m4a
 
+# Two 5.1 tracks in the layout AC-3 calls 5.1(side), each a tone in one channel.
+ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=2" \
+  -f lavfi -i "aevalsrc=0.4*sin(2*PI*440*t)|0|0|0|0|0:s=48000:d=2:c=5.1(side)" \
+  -f lavfi -i "aevalsrc=0|0|0|0|0.4*sin(2*PI*880*t)|0:s=48000:d=2:c=5.1(side)" \
+  -map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p \
+  -c:a ac3 -b:a 192k two_surround.mkv
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 
