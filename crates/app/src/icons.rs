@@ -126,13 +126,9 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ],
                 color,
             );
-            painter.text(
-                p(0.0, 0.06),
-                eframe::egui::Align2::CENTER_CENTER,
-                seconds.to_string(),
-                eframe::egui::FontId::proportional(s * 0.85),
-                color,
-            );
+            let font = eframe::egui::FontId::proportional(s * 0.85);
+            let figure = painter.layout_no_wrap(seconds.to_string(), font, color);
+            crate::text::paint_shape_centered(painter, p(0.0, 0.06), figure, color);
         }
         Icon::Volume | Icon::VolumeLow | Icon::Muted => {
             speaker(painter, &p, color);

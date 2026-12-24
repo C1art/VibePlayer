@@ -325,12 +325,13 @@ fn paint_marks(painter: &egui::Painter, piece: Rect, edits: &PieceEdits) {
         piece.left() + padding,
         piece.bottom() - galley.size().y - 3.0,
     );
+    let label = Rect::from_min_size(at, galley.size());
     painter.rect_filled(
-        Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0)),
+        label.expand2(vec2(3.0, 1.0)),
         CornerRadius::same(3),
         Color32::from_black_alpha(140),
     );
-    painter.galley(at, galley, style::TEXT);
+    crate::text::paint_centered(painter, label.center(), galley, style::TEXT);
 }
 
 /// A thin bar across the track where the clip is split; the selected one in the accent color.

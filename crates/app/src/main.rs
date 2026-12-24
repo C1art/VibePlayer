@@ -23,6 +23,7 @@ mod shortcuts;
 mod smoke_tests;
 mod snapshot;
 mod subtitles;
+mod text;
 mod theme;
 mod updates;
 mod video_view;

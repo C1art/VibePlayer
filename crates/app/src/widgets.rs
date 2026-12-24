@@ -59,8 +59,7 @@ pub fn switch_button(ui: &mut Ui, icon: Icon, text: &str, on: bool) -> Response 
     let x = rect.left() + 14.0;
     let place = Rect::from_center_size(pos2(x + 8.0, rect.center().y), vec2(17.0, 17.0));
     icons::paint(painter, place, icon, color);
-    let text_place = pos2(x + 23.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley(text_place, galley, color);
+    crate::text::paint_from(painter, pos2(x + 23.0, rect.center().y), galley, color);
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

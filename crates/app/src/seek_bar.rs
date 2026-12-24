@@ -141,11 +141,11 @@ fn paint_hover(
             Color32::WHITE,
         );
     }
-    let text_pos = pos2(
-        frame.center().x - galley.size().x / 2.0,
-        frame.bottom() - galley.size().y - 6.0,
+    let line_center = pos2(
+        frame.center().x,
+        frame.bottom() - galley.size().y / 2.0 - 6.0,
     );
-    painter.galley(text_pos, galley, style::TEXT);
+    crate::text::paint_centered(&painter, line_center, galley, style::TEXT);
 }
 
 /// Converts a decoded thumbnail into an egui texture.
