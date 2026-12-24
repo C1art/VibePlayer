@@ -44,7 +44,10 @@ pub(crate) enum Output {
 
 pub(crate) struct Remuxed {
     pub reencoded_frames: usize,
+    /// The streams set up in the file, and how many of them got any packets: a track with
+    /// nothing in the cut (no cue, or audio that starts later) may be left out by the format.
     pub streams: usize,
+    pub streams_with_packets: usize,
     pub reencoded_audio: bool,
     /// The cut-on stream in the output, when it is video.
     pub video: Option<StreamIndex>,
@@ -328,6 +331,7 @@ pub(crate) fn remux(
     }
     let reencoded_frames = writer.reencoded_frames();
     let muxer = writer.finish()?;
+    let streams_with_packets = muxer.streams_with_packets();
     // Stopping here keeps a cancel from being outlasted by the trailer and verification.
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
@@ -337,6 +341,7 @@ pub(crate) fn remux(
     Ok(Remuxed {
         reencoded_frames,
         streams,
+        streams_with_packets,
         reencoded_audio,
         video,
         duration: offset,

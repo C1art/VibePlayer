@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use cut::{StreamIndex, Timebase};
@@ -8,6 +9,8 @@ use crate::{AudioFrame, AudioTarget, Chapter, Demuxer, MediaError, Rotation, Vid
 /// Writes a new file from copied and re-encoded streams.
 pub struct Muxer {
     output: OutputContext,
+    /// The output streams something was written to.
+    written: BTreeSet<StreamIndex>,
 }
 
 impl Muxer {
@@ -16,6 +19,7 @@ impl Muxer {
         crate::init();
         Ok(Muxer {
             output: OutputContext::create(path, None)?,
+            written: BTreeSet::new(),
         })
     }
 
@@ -94,7 +98,13 @@ impl Muxer {
 
     /// Writes a packet whose stream index and timestamps are already in output terms.
     pub fn write(&mut self, packet: &mut Packet) -> Result<(), MediaError> {
+        self.written.insert(packet.stream_index());
         self.output.write_packet(packet)
+    }
+
+    /// How many streams have packets. MP4 leaves tracks without any out of the file.
+    pub fn streams_with_packets(&self) -> usize {
+        self.written.len()
     }
 
     pub fn finish(self) -> Result<(), MediaError> {

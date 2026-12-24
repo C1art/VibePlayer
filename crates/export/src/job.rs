@@ -346,7 +346,12 @@ fn write(
 ) -> Result<ExportResult, ExportError> {
     let temp = temp_path(output);
     let result = remux(request, &temp, segments, cancel, progress).and_then(|remuxed| {
-        let duration = verify(&temp, remuxed.streams, remuxed.video, remuxed.duration)?;
+        let duration = verify(
+            &temp,
+            remuxed.streams_with_packets..=remuxed.streams,
+            remuxed.video,
+            remuxed.duration,
+        )?;
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }

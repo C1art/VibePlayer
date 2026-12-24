@@ -524,3 +524,29 @@ fn the_source_is_never_overwritten() {
     );
     assert!(matches!(result, Err(ExportError::WouldOverwriteSource(_))));
 }
+
+/// MP4 drops tracks nothing was written to, which must not fail the export.
+#[test]
+#[ignore]
+fn a_cut_where_a_track_has_nothing_still_exports() {
+    let source = fixture("late_audio.mp4");
+    let out = output("before-the-audio.mp4");
+    let result = export(
+        &source,
+        &out,
+        plan(&source, 0.0, 2.0),
+        AudioEdits::default(),
+    );
+    result.unwrap();
+    assert!(media::probe(&out).unwrap().video().is_some());
+
+    let source = fixture("multi_audio.mkv");
+    let out = output("no-cue.mp4");
+    let result = export(
+        &source,
+        &out,
+        plan(&source, 3.1, 4.0),
+        AudioEdits::default(),
+    );
+    result.unwrap();
+}
