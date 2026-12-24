@@ -1,7 +1,8 @@
 use std::time::Instant;
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use library::{Settings, log};
+use style::UpdateAnswer;
 use update::{Download, Release, UpdateCheck, UpdateError};
 
 use crate::app::unix_now;
@@ -138,75 +139,66 @@ impl Updates {
         let Some(release) = self.offer.clone() else {
             return false;
         };
-        let mut changed = false;
-        style::window("Update available")
-            .resizable(false)
-            .title_bar(false)
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -124.0))
-            .default_width(320.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(format!("VibePlayer {} is available", release.version))
-                        .strong()
-                        .size(16.0),
-                );
-                ui.label(
-                    RichText::new(format!("You have {}.", update::current_version()))
-                        .color(style::TEXT_DIM)
-                        .small(),
-                );
-                if !release.notes.trim().is_empty() {
-                    egui::CollapsingHeader::new("What's new").show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(140.0)
-                            .show(ui, |ui| {
-                                ui.label(release.notes.trim());
-                            });
-                    });
+        let title = format!("VibePlayer {} is available", release.version);
+        let subtitle = format!("You have {}.", update::current_version());
+        let progress = self.download.as_ref().map(|download| {
+            ctx.request_repaint();
+            (fraction_of(download), amount_of(download))
+        });
+        let answer = style::UpdateCard {
+            title: &title,
+            subtitle: &subtitle,
+            notes_title: "What's new",
+            notes: release.notes.trim(),
+            problem: self.status.as_deref(),
+            download: progress
+                .as_ref()
+                .map(|(fraction, amount)| (*fraction, amount.as_str())),
+            update: "Update",
+            later: "Ask later",
+            skip: "Skip this version",
+            cancel: "Cancel",
+        }
+        .show(ctx, egui::vec2(20.0, 124.0));
+        match answer {
+            Some(UpdateAnswer::Update) => match release.installer {
+                Some(asset) if cfg!(windows) => {
+                    self.status = None;
+                    self.download = Some(Download::start(asset));
                 }
-                ui.add_space(6.0);
+                _ => ctx.open_url(egui::OpenUrl::new_tab(&release.page)),
+            },
+            Some(UpdateAnswer::Later) => self.offer = None,
+            Some(UpdateAnswer::Skip) => {
+                settings.updates.skipped_version = Some(release.version.to_string());
+                self.offer = None;
+                return true;
+            }
+            Some(UpdateAnswer::CancelDownload) => {
                 if let Some(download) = &self.download {
-                    let fraction = fraction_of(download);
-                    ui.add(egui::ProgressBar::new(fraction).text("Downloading…"));
-                    if crate::widgets::button(ui, style::Kind::Secondary, None, "Cancel").clicked()
-                    {
-                        download.cancel();
-                    }
-                    ctx.request_repaint();
-                    return;
+                    download.cancel();
                 }
-                if let Some(status) = &self.status {
-                    ui.label(RichText::new(status).color(style::DANGER));
-                }
-                ui.horizontal(|ui| {
-                    use crate::widgets::button;
-                    use style::Kind;
-                    if button(ui, Kind::Primary, None, "Update").clicked() {
-                        match release.installer.clone() {
-                            Some(asset) if cfg!(windows) => {
-                                self.status = None;
-                                self.download = Some(Download::start(asset));
-                            }
-                            _ => ctx.open_url(egui::OpenUrl::new_tab(&release.page)),
-                        }
-                    }
-                    if button(ui, Kind::Secondary, None, "Ask later").clicked() {
-                        self.offer = None;
-                    }
-                    if button(ui, Kind::Ghost, None, "Skip this version").clicked() {
-                        settings.updates.skipped_version = Some(release.version.to_string());
-                        self.offer = None;
-                        changed = true;
-                    }
-                });
-            });
-        changed
+            }
+            None => {}
+        }
+        false
     }
 }
 
 fn fraction_of(download: &Download) -> f32 {
     let (received, total) = download.progress();
     total.map_or(0.0, |total| received as f32 / total.max(1) as f32)
+}
+
+/// How much has arrived, such as "3.1 of 60.0 MB".
+fn amount_of(download: &Download) -> String {
+    let megabytes = |bytes: u64| bytes as f64 / 1_000_000.0;
+    match download.progress() {
+        (received, Some(total)) => {
+            format!("{:.1} of {:.1} MB", megabytes(received), megabytes(total))
+        }
+        (received, None) => format!("{:.1} MB", megabytes(received)),
+    }
 }
 
 fn describe(error: &UpdateError) -> String {
