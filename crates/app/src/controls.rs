@@ -9,8 +9,9 @@ use crate::actions::{Action, SPEEDS};
 use crate::chapters::ChapterMark;
 use crate::icons::Icon;
 use crate::seek_bar::{Range, SeekBar};
-use crate::theme;
-use crate::widgets::{icon_button, pill_button, thin_slider, vertical_fade};
+use style::vertical_fade;
+
+use crate::widgets::icon_button;
 
 pub const HEIGHT: f32 = 104.0;
 /// The band at the top holding the file buttons.
@@ -113,12 +114,12 @@ pub fn show(
         if icon_button(ui, volume_icon, 34.0, "Mute (M)").clicked() {
             actions.push(Action::ToggleMute);
         }
-        let shown_volume = if state.muted {
+        let mut value = if state.muted {
             0.0
         } else {
             f32::from(state.volume.percent()) / 100.0
         };
-        if let Some(value) = thin_slider(ui, shown_volume, 90.0) {
+        if style::slider(ui, &mut value, 0.0, 90.0).changed() {
             let target = (value * 100.0).round() as i32;
             // Unmute first: raising the volume would unmute too, and a toggle after it re-mutes.
             if state.muted {
@@ -132,7 +133,7 @@ pub fn show(
             ClockTime::new(state.position, Timebase::MICROS, ClockPrecision::Seconds),
             ClockTime::new(state.duration, Timebase::MICROS, ClockPrecision::Seconds)
         );
-        ui.label(egui::RichText::new(time).color(theme::TEXT).size(13.5));
+        ui.label(egui::RichText::new(time).color(style::TEXT).size(13.5));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -149,7 +150,7 @@ pub fn show(
             }
             tracks_menu(ui, state, actions);
             let speed = format!("{}×", format_speed(state.speed));
-            let response = pill_button(ui, &speed, "Playback speed ([ / ])");
+            let response = style::pill_button(ui, &speed, 0.0, "Playback speed ([ / ])");
             egui::Popup::menu(&response).show(|ui| {
                 ui.set_min_width(90.0);
                 for percent in SPEEDS.iter().rev() {
@@ -208,7 +209,7 @@ fn tracks_menu(ui: &mut egui::Ui, state: &ControlsState<'_>, actions: &mut Vec<A
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(220.0);
         if audio.len() > 1 {
-            crate::widgets::section_title(ui, "Audio");
+            style::section_title(ui, "Audio");
             let all = Some(AudioSelection::All);
             if ui
                 .selectable_label(state.audio == all, "All tracks")
@@ -230,7 +231,7 @@ fn tracks_menu(ui: &mut egui::Ui, state: &ControlsState<'_>, actions: &mut Vec<A
             if audio.len() > 1 {
                 ui.separator();
             }
-            crate::widgets::section_title(ui, "Subtitles");
+            style::section_title(ui, "Subtitles");
             if ui
                 .selectable_label(state.subtitle_stream.is_none(), "Off")
                 .clicked()

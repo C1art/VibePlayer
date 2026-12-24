@@ -73,6 +73,8 @@ impl VibePlayerApp {
         initial_file: Option<PathBuf>,
         instance_requests: Option<Receiver<PathBuf>>,
     ) -> VibePlayerApp {
+        // Segoe UI on Windows, read from disk; about 0.3 ms.
+        creation.egui_ctx.set_fonts(style::fonts());
         theme::apply(&creation.egui_ctx, settings.theme);
         let native_window = crate::os::NativeWindow::of(creation);
         crate::window_state::place(native_window, settings.window, &creation.egui_ctx);
@@ -498,9 +500,7 @@ impl eframe::App for VibePlayerApp {
             // Wakes an idle window now and then so the daily re-check can run.
             ctx.request_repaint_after(Duration::from_secs(3600));
         }
-        if self.osd.paint(ui, area) {
-            ctx.request_repaint_after(Duration::from_millis(30));
-        }
+        self.osd.paint(ui, area);
         let hide_cursor = self.session.is_some()
             && self.editor.is_none()
             && !self.help_open
@@ -727,7 +727,7 @@ fn paint_loading(ui: &egui::Ui, area: Rect, name: &str) {
         egui::Align2::CENTER_CENTER,
         format!("Opening {name}…"),
         egui::FontId::proportional(16.0),
-        theme::TEXT_DIM,
+        style::TEXT_DIM,
     );
 }
 
@@ -770,35 +770,35 @@ fn paint_audio_only(
             );
         }
         None => {
-            painter.rect_filled(art, 14.0, theme::PANEL_RAISED);
+            painter.rect_filled(art, 14.0, style::PANEL_RAISED);
             crate::icons::paint(
                 painter,
                 Rect::from_center_size(art.center(), egui::vec2(side * 0.38, side * 0.38)),
                 crate::icons::Icon::Music,
-                theme::accent_soft(),
+                style::accent_soft(),
             );
         }
     }
     let width = area.width() - 48.0;
     let below = art.bottom() + 22.0;
-    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), theme::TEXT, width);
+    let title_galley = painter.layout(title, egui::FontId::proportional(20.0), style::TEXT, width);
     let title_at = egui::pos2(area.center().x - title_galley.size().x / 2.0, below);
     let title_bottom = title_at.y + title_galley.size().y;
-    painter.galley(title_at, title_galley, theme::TEXT);
+    painter.galley(title_at, title_galley, style::TEXT);
     if !byline.is_empty() {
         painter.text(
             egui::pos2(area.center().x, title_bottom + 6.0),
             egui::Align2::CENTER_TOP,
             byline,
             egui::FontId::proportional(14.5),
-            theme::TEXT_DIM,
+            style::TEXT_DIM,
         );
     }
 }
 
 fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {
     let band = Rect::from_min_max(area.min, egui::pos2(area.right(), area.top() + 70.0));
-    crate::widgets::vertical_fade(
+    style::vertical_fade(
         ui,
         band,
         Color32::from_black_alpha(170),
@@ -811,7 +811,7 @@ fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {
         egui::Align2::LEFT_TOP,
         name,
         egui::FontId::proportional(15.5),
-        theme::TEXT,
+        style::TEXT,
     );
 }
 

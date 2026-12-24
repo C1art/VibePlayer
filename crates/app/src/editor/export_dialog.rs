@@ -5,14 +5,14 @@ use ::export::PieceLayout;
 use cut::VideoQuality;
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use library::{ContainerChoice, OutputChoice, SizeChoice};
+use style::{Kind, chips, section_title};
 
 use super::panel::clock;
 use super::summary::{Status, Summary};
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
-use crate::pickers::chips;
 use crate::theme;
-use crate::widgets::{self, Kind, button, button_enabled, section_title};
+use crate::widgets::{self, button, button_enabled};
 
 const WIDTH: f32 = 440.0;
 /// Longer GIFs get very big.
@@ -26,7 +26,7 @@ pub(super) fn show(
     actions: &mut Vec<EditorAction>,
 ) {
     let modal = egui::Modal::new(egui::Id::unique("export window"))
-        .frame(widgets::card_frame().inner_margin(22))
+        .frame(style::card_frame().inner_margin(22))
         .show(ctx, |ui| {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -40,7 +40,7 @@ pub(super) fn show(
                 };
                 ui.label(
                     RichText::new(format!("{}{pieces}", clock(editor.output_length())))
-                        .color(theme::TEXT_DIM),
+                        .color(style::TEXT_DIM),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::icon_button(ui, Icon::Close, 28.0, "Close").clicked() {
@@ -121,10 +121,10 @@ fn choices(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         && editor.has_subtitles()
     {
         changed |=
-            widgets::toggle(ui, &mut editor.choices.keep_subtitles, "Keep subtitles").changed();
+            style::toggle(ui, &mut editor.choices.keep_subtitles, "Keep subtitles").changed();
     }
     if editor.output_choice() != OutputChoice::Gif {
-        changed |= widgets::toggle(ui, &mut editor.choices.strip_metadata, "Remove metadata")
+        changed |= style::toggle(ui, &mut editor.choices.strip_metadata, "Remove metadata")
             .on_hover_text(
                 "Leaves out the title, dates, places and camera details; track languages stay",
             )
@@ -200,7 +200,7 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     }
     if !reencoded {
         let available = editor.smart_cut_unavailable.is_none();
-        let response = widgets::toggle_enabled(
+        let response = style::toggle_enabled(
             ui,
             &mut editor.smart_cut,
             "Frame-accurate cuts (smart cut)",
@@ -296,7 +296,7 @@ pub(super) fn labelled(ui: &mut egui::Ui, label: &str, add_contents: impl FnOnce
 /// What happens to the video and audio, and where the cuts land.
 fn summary_box(ui: &mut egui::Ui, summary: &Summary) {
     egui::Frame::new()
-        .fill(theme::PANEL_RAISED)
+        .fill(style::PANEL_RAISED)
         .corner_radius(10)
         .inner_margin(12)
         .show(ui, |ui| {
@@ -316,7 +316,7 @@ fn status_line(ui: &mut egui::Ui, line: &Status) {
     ui.horizontal_top(|ui| {
         let (dot, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
         ui.painter().circle_filled(dot.center(), 3.5, line.color);
-        ui.add(egui::Label::new(RichText::new(&line.text).color(theme::TEXT)).wrap());
+        ui.add(egui::Label::new(RichText::new(&line.text).color(style::TEXT)).wrap());
     });
 }
 
@@ -344,7 +344,7 @@ fn footer(ui: &mut egui::Ui, editor: &mut Editor, ready: bool, actions: &mut Vec
         match result {
             Ok(done) => saved(ui, done, actions),
             Err(error) => {
-                ui.add(egui::Label::new(RichText::new(error).color(theme::DANGER)).wrap());
+                ui.add(egui::Label::new(RichText::new(error).color(style::DANGER)).wrap());
             }
         }
     }
@@ -395,7 +395,7 @@ fn saved(ui: &mut egui::Ui, done: &::export::ExportResult, actions: &mut Vec<Edi
     }
     ui.horizontal(|ui| {
         ui.add(
-            egui::Label::new(RichText::new(format!("Saved {name}")).color(theme::SUCCESS))
+            egui::Label::new(RichText::new(format!("Saved {name}")).color(style::SUCCESS))
                 .truncate(),
         )
         .on_hover_text(details.join("\n"));

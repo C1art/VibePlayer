@@ -58,7 +58,7 @@ impl Timeline<'_> {
             pos2(rect.right(), rect.bottom() - 14.0),
         );
         paint_ruler(&painter, rect, duration, &x_of);
-        painter.rect_filled(track, CornerRadius::same(8), theme::PANEL_RAISED);
+        painter.rect_filled(track, CornerRadius::same(8), style::PANEL_RAISED);
         let span = |from: Ticks, to: Ticks| {
             Rect::from_x_y_ranges(x_of(from.min(to))..=x_of(from.max(to)), track.y_range())
         };
@@ -79,7 +79,7 @@ impl Timeline<'_> {
                 painter.rect_filled(
                     area,
                     CornerRadius::same(6),
-                    theme::accent().gamma_multiply(0.28),
+                    style::accent().gamma_multiply(0.28),
                 );
                 paint_waveform(&painter, area.shrink2(vec2(1.0, 4.0)), self.waveform, &x_of);
             } else {
@@ -132,7 +132,7 @@ impl Timeline<'_> {
         painter.rect_stroke(
             span(self.start, self.end),
             CornerRadius::same(6),
-            Stroke::new(2.0, theme::accent()),
+            Stroke::new(2.0, style::accent()),
             egui::StrokeKind::Inside,
         );
         if self.pieces.len() > 1 {
@@ -148,7 +148,7 @@ impl Timeline<'_> {
                 painter.rect_stroke(
                     span(piece.start, piece.end).shrink(1.0),
                     CornerRadius::same(4),
-                    Stroke::new(1.5, theme::TEXT.gamma_multiply(0.85)),
+                    Stroke::new(1.5, style::TEXT.gamma_multiply(0.85)),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -230,9 +230,9 @@ impl Timeline<'_> {
         let x = x_of(shown);
         painter.line_segment(
             [pos2(x, track.top() - 4.0), pos2(x, track.bottom() + 4.0)],
-            Stroke::new(2.0, theme::TEXT),
+            Stroke::new(2.0, style::TEXT),
         );
-        painter.circle_filled(pos2(x, track.top() - 4.0), 4.0, theme::TEXT);
+        painter.circle_filled(pos2(x, track.top() - 4.0), 4.0, style::TEXT);
         input
     }
 
@@ -277,10 +277,10 @@ fn piece_switch(ui: &mut egui::Ui, piece: Rect, kept: bool) -> bool {
         });
     let painter = ui.painter();
     let (fill, mark) = match (kept, response.hovered()) {
-        (true, false) => (theme::accent(), theme::on_accent()),
-        (true, true) => (theme::TEXT, theme::PANEL),
-        (false, false) => (theme::HOVER, theme::TEXT_DIM),
-        (false, true) => (theme::TEXT, theme::PANEL),
+        (true, false) => (style::accent(), style::on_accent()),
+        (true, true) => (style::TEXT, style::PANEL),
+        (false, false) => (style::HOVER, style::TEXT_DIM),
+        (false, true) => (style::TEXT, style::PANEL),
     };
     painter.circle_filled(center, radius, fill);
     let stroke = Stroke::new(1.6, mark);
@@ -316,7 +316,7 @@ fn paint_marks(painter: &egui::Painter, piece: Rect, edits: &PieceEdits) {
     if marks.is_empty() {
         return;
     }
-    let galley = painter.layout_no_wrap(marks.join(" · "), FontId::proportional(10.5), theme::TEXT);
+    let galley = painter.layout_no_wrap(marks.join(" · "), FontId::proportional(10.5), style::TEXT);
     let padding = 5.0;
     if galley.size().x + 2.0 * padding > piece.width() {
         return;
@@ -325,12 +325,13 @@ fn paint_marks(painter: &egui::Painter, piece: Rect, edits: &PieceEdits) {
         piece.left() + padding,
         piece.bottom() - galley.size().y - 3.0,
     );
+    let label = Rect::from_min_size(at, galley.size());
     painter.rect_filled(
-        Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0)),
+        label.expand2(vec2(3.0, 1.0)),
         CornerRadius::same(3),
         Color32::from_black_alpha(140),
     );
-    painter.galley(at, galley, theme::TEXT);
+    crate::text::paint_centered(painter, label.center(), galley, style::TEXT);
 }
 
 /// A thin bar across the track where the clip is split; the selected one in the accent color.
@@ -356,11 +357,11 @@ fn split_grip(
         vec2(if active { 5.0 } else { 3.0 }, track.height() + 4.0),
     );
     let color = if selected {
-        theme::accent()
+        style::accent()
     } else if active {
-        theme::TEXT
+        style::TEXT
     } else {
-        theme::TEXT.gamma_multiply(0.8)
+        style::TEXT.gamma_multiply(0.8)
     };
     ui.painter().rect_filled(bar, CornerRadius::same(2), color);
     response
@@ -381,9 +382,9 @@ fn handle(ui: &mut egui::Ui, track: Rect, x: f32, name: &str) -> egui::Response 
         grip,
         CornerRadius::same(4),
         if active {
-            theme::TEXT
+            style::TEXT
         } else {
-            theme::accent_soft()
+            style::accent_soft()
         },
     );
     for dy in [-5.0, 0.0, 5.0] {

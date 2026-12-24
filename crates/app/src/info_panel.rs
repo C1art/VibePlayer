@@ -2,8 +2,6 @@ use cut::{ClockPrecision, ClockTime, Timebase};
 use eframe::egui::{self, RichText};
 use media::{MediaInfo, StreamDetails, StreamInfo, StreamKind};
 
-use crate::theme;
-
 /// Live numbers shown next to the file's static description.
 pub struct PlaybackStats {
     pub hardware_decoding: Option<bool>,
@@ -12,7 +10,7 @@ pub struct PlaybackStats {
 }
 
 pub fn show(ctx: &egui::Context, open: &mut bool, info: &MediaInfo, stats: &PlaybackStats) {
-    crate::widgets::window("File info")
+    style::window("File info")
         .open(open)
         .resizable(true)
         .default_width(380.0)
@@ -155,7 +153,7 @@ struct Rows<'a> {
 
 impl Rows<'_> {
     fn row(&mut self, label: &str, value: String) {
-        self.ui.label(RichText::new(label).color(theme::TEXT_DIM));
+        self.ui.label(RichText::new(label).color(style::TEXT_DIM));
         self.ui.add(egui::Label::new(value).wrap());
         self.ui.end_row();
     }
@@ -163,7 +161,7 @@ impl Rows<'_> {
 
 fn section(ui: &mut egui::Ui, title: &str, add_rows: impl FnOnce(&mut Rows<'_>)) {
     ui.add_space(4.0);
-    crate::widgets::section_title(ui, title);
+    style::section_title(ui, title);
     egui::Grid::new(title)
         .num_columns(2)
         .spacing([16.0, 4.0])

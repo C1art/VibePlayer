@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use style::ColorTheme;
 
 use crate::ExportChoices;
 
@@ -52,7 +53,7 @@ impl Default for Settings {
             hardware_decoding: true,
             gpu_frames: true,
             hdr_output: true,
-            theme: ColorTheme::default(),
+            theme: ColorTheme::Teal,
             resume_playback: true,
             seek_step_seconds: 5,
             updates: UpdatePreferences::default(),
@@ -61,32 +62,6 @@ impl Default for Settings {
             window: None,
         }
     }
-}
-
-/// The interface's accent color, which the app icon follows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ColorTheme {
-    #[default]
-    Teal,
-    Ocean,
-    Mint,
-    Amber,
-    Coral,
-    Purple,
-    Graphite,
-}
-
-impl ColorTheme {
-    pub const ALL: [ColorTheme; 7] = [
-        ColorTheme::Teal,
-        ColorTheme::Ocean,
-        ColorTheme::Mint,
-        ColorTheme::Amber,
-        ColorTheme::Coral,
-        ColorTheme::Purple,
-        ColorTheme::Graphite,
-    ];
 }
 
 /// Trim editor choices that carry over between files.

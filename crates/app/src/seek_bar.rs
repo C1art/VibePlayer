@@ -5,7 +5,6 @@ use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, TextureHand
 use media::RgbaImage;
 
 use crate::chapters::{self, ChapterMark};
-use crate::theme;
 
 /// What the user did with the seek bar this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,13 +48,13 @@ impl SeekBar<'_> {
         let track_height = if active { 6.0 } else { 4.0 };
         let track = Rect::from_center_size(rect.center(), vec2(rect.width(), track_height));
         let painter = ui.painter();
-        painter.rect_filled(track, CornerRadius::same(3), theme::TRACK);
+        painter.rect_filled(track, CornerRadius::same(3), style::TRACK);
         if let Some(range) = &self.highlight {
             let span = Rect::from_x_y_ranges(to_x(range.start)..=to_x(range.end), track.y_range());
             painter.rect_filled(
                 span,
                 CornerRadius::same(3),
-                theme::accent().gamma_multiply(0.45),
+                style::accent().gamma_multiply(0.45),
             );
         }
         let mut input = SeekInput::default();
@@ -65,15 +64,15 @@ impl SeekBar<'_> {
             _ => self.position,
         };
         let played = Rect::from_x_y_ranges(track.left()..=to_x(displayed), track.y_range());
-        painter.rect_filled(played, CornerRadius::same(3), theme::accent());
+        painter.rect_filled(played, CornerRadius::same(3), style::accent());
         // Chapters show as small gaps cut into the track.
         for mark in self.chapters.iter().filter(|mark| mark.start > Ticks::ZERO) {
             let x = to_x(mark.start);
             let gap = Rect::from_x_y_ranges(x - 1.0..=x + 1.0, track.y_range());
-            painter.rect_filled(gap, CornerRadius::ZERO, theme::BACKGROUND);
+            painter.rect_filled(gap, CornerRadius::ZERO, style::BACKGROUND);
         }
         if active {
-            painter.circle_filled(pos2(to_x(displayed), rect.center().y), 7.0, theme::TEXT);
+            painter.circle_filled(pos2(to_x(displayed), rect.center().y), 7.0, style::TEXT);
         }
         if let Some(pointer) = pointer {
             let at = to_time(pointer.x);
@@ -113,7 +112,7 @@ fn paint_hover(
         Some(title) => format!("{time} · {}", truncate(title, 40)),
         None => time.to_string(),
     };
-    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(13.0), theme::TEXT);
+    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(13.0), style::TEXT);
     let thumb_size = thumbnail
         .as_ref()
         .map(|t| {
@@ -142,11 +141,11 @@ fn paint_hover(
             Color32::WHITE,
         );
     }
-    let text_pos = pos2(
-        frame.center().x - galley.size().x / 2.0,
-        frame.bottom() - galley.size().y - 6.0,
+    let line_center = pos2(
+        frame.center().x,
+        frame.bottom() - galley.size().y / 2.0 - 6.0,
     );
-    painter.galley(text_pos, galley, theme::TEXT);
+    crate::text::paint_centered(&painter, line_center, galley, style::TEXT);
 }
 
 /// Converts a decoded thumbnail into an egui texture.

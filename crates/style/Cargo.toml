@@ -1,0 +1,12 @@
+[package]
+name = "style"
+description = "The look shared by the Vibe apps: colors, controls, windows and screens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui.workspace = true
+serde.workspace = true

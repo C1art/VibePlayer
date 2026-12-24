@@ -15,7 +15,5 @@ pub use export_choices::{
 };
 pub use history::{CutSession, History, PieceSession, RecentFile, ResumeEntry, TrackSession};
 pub use saver::Saver;
-pub use settings::{
-    ColorTheme, EditorPreferences, KeyBinding, Settings, UpdatePreferences, WindowPlacement,
-};
+pub use settings::{EditorPreferences, KeyBinding, Settings, UpdatePreferences, WindowPlacement};
 pub use store::{Store, data_dir};

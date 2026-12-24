@@ -2,15 +2,14 @@
 
 use cut::Ticks;
 use eframe::egui::{self, Align, Layout, Rect, RichText, pos2, vec2};
+use style::{Kind, badge};
 
 use super::layout::TOOLBAR_HEIGHT;
 use super::panel::clock;
 use super::summary::Summary;
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
-use crate::pickers::icon_toggle;
-use crate::theme;
-use crate::widgets::{self, Kind, badge, button, button_enabled, icon_button};
+use crate::widgets::{self, button, button_enabled, icon_button, icon_toggle};
 
 /// Leaving on the left with the file's name; opening another file and settings on the right.
 pub(super) fn header(
@@ -60,7 +59,7 @@ pub(super) fn header(
         if let Some(busy) = busy {
             ui.add_space(10.0);
             ui.spinner();
-            ui.label(RichText::new(busy).size(12.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new(busy).size(12.5).color(style::TEXT_DIM));
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add_space(4.0);
@@ -114,7 +113,7 @@ pub(super) fn show(
         RichText::new(format!("/ {}", clock(editor.duration())))
             .monospace()
             .size(12.5)
-            .color(theme::TEXT_DIM),
+            .color(style::TEXT_DIM),
     );
     separator(ui);
     cutting(ui, editor, position, actions);
@@ -160,12 +159,13 @@ fn cutting(
         && icon_toggle(
             ui,
             Icon::Magnet,
-            &mut editor.snap_to_keyframes,
+            editor.snap_to_keyframes,
             "Snap to keyframes: the start and splits stick to keyframes, where a cut stays \
              lossless",
         )
-        .changed()
+        .clicked()
     {
+        editor.snap_to_keyframes = !editor.snap_to_keyframes;
         actions.push(EditorAction::PreferencesChanged);
     }
     ui.add_enabled_ui(editor.can_undo(), |ui| {
@@ -208,16 +208,10 @@ fn saving(
     }
     let preview = "Preview mode (P): playing plays the edit, skipping deleted pieces and \
                    stopping at the end";
-    let kind = if editor.preview_mode {
-        Kind::Toggled
-    } else {
-        Kind::Secondary
-    };
     let toggled = if compact {
-        let mut on = editor.preview_mode;
-        icon_toggle(ui, Icon::Play, &mut on, preview).clicked()
+        icon_toggle(ui, Icon::Play, editor.preview_mode, preview).clicked()
     } else {
-        button(ui, kind, Some(Icon::Play), "Preview")
+        widgets::switch_button(ui, Icon::Play, "Preview", editor.preview_mode)
             .on_hover_text(preview)
             .clicked()
     };
@@ -251,6 +245,6 @@ fn saving(
 fn separator(ui: &mut egui::Ui) {
     ui.add_space(8.0);
     let (rect, _) = ui.allocate_exact_size(vec2(1.0, 24.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::BORDER);
+    ui.painter().rect_filled(rect, 0.0, style::BORDER);
     ui.add_space(8.0);
 }

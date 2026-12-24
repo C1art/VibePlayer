@@ -14,11 +14,13 @@ audio.workspace = true
 crossbeam.workspace = true
 cut.workspace = true
 eframe.workspace = true
+egui.workspace = true
 export.workspace = true
 library.workspace = true
 media.workspace = true
 playback.workspace = true
 render.workspace = true
+style.workspace = true
 thumbnails.workspace = true
 update.workspace = true
 
