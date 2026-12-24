@@ -3,7 +3,7 @@ use egui::{
     Shadow, Shape, Stroke, Ui, pos2, vec2,
 };
 
-use crate::{buttons::finish, theme};
+use crate::{buttons::finish, text::paint_centered, theme};
 
 /// The frame of everything that floats.
 pub fn card_frame() -> Frame {
@@ -117,8 +117,7 @@ pub fn value_chip(ui: &mut Ui, text: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(text.into(), font, theme::TEXT);
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(16.0, 9.0), Sense::hover());
     ui.painter().rect_filled(rect, 6.0, theme::PANEL_RAISED);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+    paint_centered(ui.painter(), rect.center(), galley, theme::TEXT);
     response
 }
 
@@ -129,8 +128,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(18.0, 6.0), Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::same(10), color.gamma_multiply(0.18));
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    paint_centered(ui.painter(), rect.center(), galley, color);
     response
 }
 

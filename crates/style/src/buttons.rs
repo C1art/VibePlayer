@@ -3,7 +3,11 @@ use egui::{
     Vec2, WidgetInfo, pos2, vec2,
 };
 
-use crate::{Icon, theme};
+use crate::{
+    Icon,
+    text::{paint_centered, paint_from},
+    theme,
+};
 
 const HEIGHT: f32 = 32.0;
 const RADIUS: f32 = 8.0;
@@ -75,8 +79,7 @@ pub fn button_enabled(
         icon.paint(painter, place, color);
         x += icon_space;
     }
-    let text_place = pos2(x, rect.center().y - galley.size().y / 2.0);
-    painter.galley(text_place, galley, color);
+    paint_from(painter, pos2(x, rect.center().y), galley, color);
     finish(ui, response, RADIUS, is_hovered)
 }
 
@@ -155,8 +158,7 @@ pub fn pill_button(ui: &mut Ui, text: &str, min_width: f32, tooltip: &str) -> Re
     let is_hovered = response.hovered();
     let fill = Color32::from_white_alpha(if is_hovered { 40 } else { 20 });
     ui.painter().rect_filled(rect, 14.0, fill);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+    paint_centered(ui.painter(), rect.center(), galley, theme::TEXT);
     finish(ui, response, 14.0, is_hovered).on_hover_text(tooltip)
 }
 

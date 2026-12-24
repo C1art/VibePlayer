@@ -9,6 +9,7 @@ mod inputs;
 mod keycaps;
 mod message;
 mod surfaces;
+mod text;
 mod theme;
 mod update_card;
 mod welcome;

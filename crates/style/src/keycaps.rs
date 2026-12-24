@@ -3,7 +3,7 @@ use egui::{
     pos2, vec2,
 };
 
-use crate::theme;
+use crate::{text::paint_centered, theme};
 
 const ROW_HEIGHT: f32 = 34.0;
 const CAP_HEIGHT: f32 = 26.0;
@@ -82,7 +82,7 @@ fn paint_cap(ui: &Ui, key: &str, right: f32, center_y: f32) -> f32 {
     painter.rect(rect, 6.0, theme::PANEL_RAISED, stroke, StrokeKind::Inside);
     match arrow {
         Some(direction) => paint_arrow(painter, rect.center(), direction),
-        None => painter.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT),
+        None => paint_centered(painter, rect.center(), galley, theme::TEXT),
     }
     rect.left()
 }

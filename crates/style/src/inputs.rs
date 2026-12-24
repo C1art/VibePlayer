@@ -3,7 +3,12 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 
-use crate::{ColorTheme, buttons::finish, theme};
+use crate::{
+    ColorTheme,
+    buttons::finish,
+    text::{paint_centered, paint_from},
+    theme,
+};
 
 /// A switch with its label. The response reports `changed()`.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
@@ -23,7 +28,7 @@ pub fn toggle_enabled(ui: &mut Ui, on: &mut bool, label: &str, enabled: bool) ->
     let galley = ui.painter().layout(
         label.into(),
         FontId::proportional(14.0),
-        theme::TEXT,
+        Color32::PLACEHOLDER,
         max_width,
     );
     let size = vec2(SWITCH.x + GAP + galley.size().x, galley.size().y.max(26.0));
@@ -50,8 +55,8 @@ pub fn toggle_enabled(ui: &mut Ui, on: &mut bool, label: &str, enabled: bool) ->
     let knob = Color32::WHITE.lerp_to_gamma(theme::on_accent(), how_on);
     let knob_place = pos2(knob_x, track.center().y);
     painter.circle_filled(knob_place, 7.0, knob.gamma_multiply(alpha));
-    let text_place = pos2(track.right() + GAP, rect.center().y - galley.size().y / 2.0);
-    painter.galley_with_override_text_color(text_place, galley, theme::TEXT.gamma_multiply(alpha));
+    let start = pos2(track.right() + GAP, rect.center().y);
+    paint_from(painter, start, galley, theme::TEXT.gamma_multiply(alpha));
     let is_hovered = enabled && response.hovered();
     finish(ui, response, 8.0, is_hovered)
 }
@@ -142,8 +147,7 @@ pub fn chip(ui: &mut Ui, label: &str, is_picked: bool) -> Response {
     let radius = CornerRadius::same(14);
     ui.painter()
         .rect(rect, radius, fill, stroke, StrokeKind::Inside);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    paint_centered(ui.painter(), rect.center(), galley, color);
     finish(ui, response, 14.0, is_hovered)
 }
 
@@ -175,8 +179,7 @@ pub fn tabs(ui: &mut Ui, labels: &[&str], open: usize) -> Option<usize> {
         } else {
             theme::TEXT_DIM
         };
-        ui.painter()
-            .galley(rect.center() - galley.size() / 2.0, galley, color);
+        paint_centered(ui.painter(), rect.center(), galley, color);
         if is_open {
             let line = Rect::from_min_max(
                 pos2(rect.left() + 8.0, rect.bottom() - 2.5),

@@ -7,8 +7,8 @@ use std::{
 };
 
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke,
-    TextStyle, Vec2, Visuals,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak,
+    Stroke, TextStyle, Vec2, Visuals,
 };
 use serde::{Deserialize, Serialize};
 
@@ -200,7 +200,12 @@ pub fn fonts() -> FontDefinitions {
     if let Some(folder) = std::env::var_os("WINDIR")
         && let Ok(bytes) = std::fs::read(Path::new(&folder).join("Fonts").join("segoeui.ttf"))
     {
-        let font = Arc::new(FontData::from_owned(bytes));
+        // Its lines have more room above the letters than below, so text would sit too low.
+        let tweak = FontTweak {
+            y_offset_factor: -0.065,
+            ..FontTweak::default()
+        };
+        let font = Arc::new(FontData::from_owned(bytes).tweak(tweak));
         fonts.font_data.insert("system".into(), font);
         if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
             family.insert(0, "system".into());
