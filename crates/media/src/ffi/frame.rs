@@ -285,7 +285,8 @@ impl Frame {
         unsafe { side.data.cast::<T>().as_ref() }
     }
 
-    /// One plane of a video frame as `(bytes, stride)`. `None` for missing planes, hardware
+    /// One plane of a video frame as `(bytes, stride)`; the last row ends with its last pixel,
+    /// not at the stride. `None` for missing planes, hardware
     /// frames, and bottom-up (negative stride) layouts.
     pub fn plane(&self, index: usize) -> Option<(&[u8], usize)> {
         let raw = self.raw();
@@ -302,9 +303,16 @@ impl Frame {
         } else {
             height
         };
-        // SAFETY: FFmpeg allocates at least `stride * rows` bytes for each plane of a frame of this
-        // format and height, alive while the frame holds its buffer references.
-        let bytes = unsafe { std::slice::from_raw_parts(raw.data[index], stride * rows) };
+        let format = super::pixel_format(raw.format)?;
+        // SAFETY: plain arithmetic on a pixel format whose descriptor exists.
+        let row =
+            unsafe { sys::av_image_get_linesize(format, raw.width, c_int::try_from(index).ok()?) };
+        let row = usize::try_from(row).ok()?.min(stride);
+        let len = stride * rows.checked_sub(1)? + row;
+        // SAFETY: every plane of a frame of this format and size has its rows `stride` bytes
+        // apart, alive while the frame holds its buffer references. The rest of the last row
+        // may not be there: a cropped picture starts partway into its buffer.
+        let bytes = unsafe { std::slice::from_raw_parts(raw.data[index], len) };
         Some((bytes, stride))
     }
 

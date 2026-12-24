@@ -52,6 +52,10 @@ impl VideoDecoder {
         let renderer_takes_p010 =
             self.options.high_bit_depth && self.options.gpu.is_some_and(|gpu| gpu.high_bit_depth);
         if format == SurfaceFormat::P010 && !renderer_takes_p010 {
+            self.sharing = Sharing {
+                pool: None,
+                failed: true,
+            };
             return Ok(None);
         }
         // Every texture still in use: download this one rather than wait.

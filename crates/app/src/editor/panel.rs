@@ -105,7 +105,6 @@ fn timeline(
     cuts: &[CutView],
     actions: &mut Vec<EditorAction>,
 ) {
-    let keyframes: Vec<Ticks> = editor.keyframe_positions().collect();
     let pieces = editor.pieces();
     let splits = editor.splits();
     let input = Timeline {
@@ -117,7 +116,7 @@ fn timeline(
         splits: &splits,
         selected_split: editor.selected_split(),
         cuts,
-        keyframes: &keyframes,
+        keyframes: editor.keyframe_positions(),
         waveform: editor.waveform(),
     }
     .show(ui);
