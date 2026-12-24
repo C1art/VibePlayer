@@ -13,6 +13,7 @@ macro_rules! icon {
         })
     };
 }
+pub(crate) use icon;
 
 pub fn button(ui: &mut Ui, kind: Kind, icon: Option<Icon>, text: &str) -> Response {
     button_enabled(ui, kind, icon, text, true)
