@@ -36,7 +36,6 @@ pub struct VideoRenderer {
     linear_target: bool,
     /// Set for an scRGB surface on an HDR display.
     display: Option<DisplayLevels>,
-    /// The shown frame's color description, to redo the color setup when the display changes.
     /// The shown frame's colors, peak brightness and turn, kept to redo its parameters.
     shown_color: Option<(media::ColorInfo, PlaneLayout, Option<f32>, media::Rotation)>,
     /// A turn on top of the video's own, previewing the editor's.

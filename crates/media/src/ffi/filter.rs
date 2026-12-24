@@ -26,6 +26,32 @@ pub enum FilterMedia {
     Audio,
 }
 
+/// Describes pictures like `frame` to a graph's source.
+pub(crate) fn picture_args(frame: &Frame, timebase: Timebase) -> Result<String, MediaError> {
+    let format = super::pixel_format_name(frame.format())
+        .ok_or_else(|| MediaError::Unsupported(format!("pixel format #{}", frame.format())))?;
+    let (aspect_num, aspect_den) = match frame.sample_aspect_ratio() {
+        (num, den) if num > 0 && den > 0 => (num, den),
+        _ => (1, 1),
+    };
+    let mut args = format!(
+        "video_size={}x{}:pix_fmt={format}:time_base={}/{}:pixel_aspect={aspect_num}/{aspect_den}",
+        frame.width(),
+        frame.height(),
+        timebase.num(),
+        timebase.den()
+    );
+    // SAFETY: no preconditions.
+    let major_version = unsafe { sys::avfilter_version() } >> 16;
+    // From FFmpeg 7 on filters agree on the matrix and range beforehand, and convert full range
+    // pictures wrong when not told; before that the source has no such options.
+    if major_version >= 10 {
+        let (space, range) = frame.raw_color();
+        args.push_str(&format!(":colorspace={space}:range={range}"));
+    }
+    Ok(args)
+}
+
 impl FilterGraph {
     /// Builds `source -> description -> sink`. `source_args` describe the input frames in
     /// buffersrc syntax, e.g. `video_size=1920x1080:pix_fmt=yuv420p:time_base=1/25`.

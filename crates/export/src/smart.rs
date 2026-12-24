@@ -19,6 +19,11 @@ pub fn smart_cut_support(info: &media::MediaInfo, stream: StreamIndex) -> Result
     if video.interlaced {
         return Err("interlaced video can't be smart-cut".into());
     }
+    // Anything else is converted as it is decoded, so the start wouldn't match the rest.
+    let format = video.pixel_format.as_deref().unwrap_or_default();
+    if media::PlaneLayout::from_format_name(format).is_none() {
+        return Err("video stored as RGB or greyscale can't be smart-cut".into());
+    }
     if media::smart_cut_encoder(&stream.codec).is_none() {
         return Err(match stream.codec.as_str() {
             "h264" | "hevc" => format!(

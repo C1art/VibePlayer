@@ -25,6 +25,7 @@ use crate::MediaError;
 pub use codec::{CodecContext, HwDevice, Received};
 #[cfg(windows)]
 pub use d3d11::{SurfacePool, adapter_index};
+pub(crate) use filter::picture_args;
 pub use filter::{FilterGraph, FilterMedia};
 pub use frame::{Frame, MasteringLuminance};
 pub use input::{CodecParams, Discard, InputContext, StreamRef};
@@ -120,6 +121,18 @@ pub(crate) fn pixel_format_name(format: c_int) -> Option<String> {
     let format = pixel_format(format)?;
     // SAFETY: av_get_pix_fmt_name returns a static string or null.
     unsafe { string_from(sys::av_get_pix_fmt_name(format)) }
+}
+
+fn format_descriptor(format: c_int) -> Option<&'static sys::AVPixFmtDescriptor> {
+    let format = pixel_format(format)?;
+    // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
+    unsafe { sys::av_pix_fmt_desc_get(format).as_ref() }
+}
+
+/// Whether pictures in this format hold R'G'B' (or a palette of it) rather than Y'CbCr.
+pub(crate) fn is_rgb_format(format: c_int) -> bool {
+    const RGB: u64 = (sys::AV_PIX_FMT_FLAG_RGB | sys::AV_PIX_FMT_FLAG_PAL) as u64;
+    format_descriptor(format).is_some_and(|descriptor| descriptor.flags & RGB != 0)
 }
 
 /// Maps a raw format integer to the enum, only for values FFmpeg itself knows.

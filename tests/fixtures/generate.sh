@@ -104,6 +104,19 @@ ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=1" -vf setsar=12/11 \
 ff -i one_shape.mp4 -c copy -aspect 160:67 pixel_shapes.mkv
 rm one_shape.mp4
 
+# One flat color, RGB 16/160/64, stored in ways that are easily converted wrong: full range as
+# phones record, HD without tags, and RGB. HDR10 grey at SDR white (203 nits).
+flat="color=c=0x10A040:rate=25:duration=2"
+x264="-c:v libx264 -preset veryfast -qp 8 -g 25"
+ff -f lavfi -i "$flat:size=160x90,format=gbrp" -vf "scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p" \
+  $x264 -colorspace bt709 -color_range pc full_range.mp4
+ff -f lavfi -i "$flat:size=1280x720,format=gbrp" -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+setparams=colorspace=unknown:range=unknown" $x264 untagged_hd.mp4
+ff -f lavfi -i "$flat:size=160x90,format=gbrp" -c:v libx264rgb -preset veryfast -qp 0 -g 25 -pix_fmt rgb24 rgb.mkv
+ff -f lavfi -i "color=c=black:rate=25:duration=1:size=160x90,format=yuv420p10le,geq=lum=573:cb=512:cr=512" \
+  -c:v libx265 -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:log-level=error" \
+  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc hdr_white.mkv
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 

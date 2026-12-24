@@ -7,16 +7,17 @@ use cut::{Ticks, Timebase};
 
 use crate::ffi::{
     CodecContext, FilterGraph, FilterMedia, Frame, HwDevice, Packet, Received, StreamParams,
-    pixel_format_name,
+    is_rgb_format, picture_args, pixel_format_name,
 };
 use crate::gpu::GpuPicture;
 use crate::replay::ReplayBuffer;
 use crate::video_frame::{HardwareDecoding, PlaneLayout, VideoFrame, VideoOptions};
-use crate::{ColorInfo, ColorRange, Matrix, MediaError, Primaries, Rotation};
+use crate::{ColorInfo, ColorRange, Matrix, MediaError, Rotation};
 
 // NV12 and P010 are what hardware decoders download as; listing them avoids a CPU conversion.
-const EIGHT_BIT_FORMATS: &str = "nv12|yuv420p|yuv422p|yuv444p";
-const HIGH_BIT_FORMATS: &str = "nv12|p010le|yuv420p|yuv422p|yuv444p|yuv420p10le|yuv422p10le|\
+const EIGHT_BIT_FORMATS: &str = "nv12|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|yuvj444p";
+const HIGH_BIT_FORMATS: &str = "nv12|p010le|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|yuvj444p|\
+yuv420p10le|yuv422p10le|\
 yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le";
 
 struct ActiveFilter {
@@ -309,7 +310,12 @@ impl VideoDecoder {
         }
         self.skip_through = None;
         self.last_output = Some(stream_pts);
-        let color = merge_color(frame.color(), self.stream_color).resolved(frame.height());
+        let mut color = frame.color().or(self.stream_color).resolved(frame.height());
+        if color.matrix == Matrix::Rgb {
+            // `build_filter` had it converted; the stream's own tag no longer holds.
+            color.matrix = Matrix::Bt709;
+            color.range = ColorRange::Full;
+        }
         Some(VideoFrame {
             pts: pts.rescale(timebase, Timebase::MICROS),
             stream_pts,
@@ -360,19 +366,6 @@ fn build_filter(
     timebase: Timebase,
     high_bit_depth: bool,
 ) -> Result<ActiveFilter, MediaError> {
-    let format = pixel_format_name(key.format)
-        .ok_or_else(|| MediaError::Unsupported(format!("pixel format #{}", key.format)))?;
-    let (aspect_num, aspect_den) = match source.sample_aspect_ratio() {
-        (num, den) if num > 0 && den > 0 => (num, den),
-        _ => (1, 1),
-    };
-    let source_args = format!(
-        "video_size={}x{}:pix_fmt={format}:time_base={}/{}:pixel_aspect={aspect_num}/{aspect_den}",
-        key.width,
-        key.height,
-        timebase.num(),
-        timebase.den()
-    );
     let formats = if high_bit_depth {
         HIGH_BIT_FORMATS
     } else {
@@ -383,39 +376,20 @@ fn build_filter(
     } else {
         ""
     };
+    // Left to itself FFmpeg would convert to BT.601 without saying so.
+    let from_rgb = if is_rgb_format(key.format) {
+        "scale=out_color_matrix=bt709:out_range=full:flags=accurate_rnd+full_chroma_inp,"
+    } else {
+        ""
+    };
     let graph = FilterGraph::new(
         FilterMedia::Video,
-        &source_args,
-        &format!("{deinterlace}format=pix_fmts={formats}"),
+        &picture_args(source, timebase)?,
+        &format!("{deinterlace}{from_rgb}format=pix_fmts={formats}"),
     )?;
     Ok(ActiveFilter {
         output_timebase: graph.sink_timebase().unwrap_or(timebase),
         graph,
         key,
     })
-}
-
-fn merge_color(frame: ColorInfo, stream: ColorInfo) -> ColorInfo {
-    ColorInfo {
-        matrix: if frame.matrix == Matrix::Unspecified {
-            stream.matrix
-        } else {
-            frame.matrix
-        },
-        primaries: if frame.primaries == Primaries::Unspecified {
-            stream.primaries
-        } else {
-            frame.primaries
-        },
-        transfer: if frame.transfer == crate::Transfer::Sdr {
-            stream.transfer
-        } else {
-            frame.transfer
-        },
-        range: if frame.range == ColorRange::Unspecified {
-            stream.range
-        } else {
-            frame.range
-        },
-    }
 }

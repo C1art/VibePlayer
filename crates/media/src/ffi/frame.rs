@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 use cut::Ticks;
 use ffmpeg_sys_next as sys;
 
-use super::{c_string, check, optional_ts, pixel_format};
+use super::{c_string, check, optional_ts};
 use crate::MediaError;
 use crate::color::ColorInfo;
 
@@ -196,6 +196,12 @@ impl Frame {
         unsafe { self.ptr.as_mut() }.pict_type = sys::AVPictureType::AV_PICTURE_TYPE_NONE;
     }
 
+    /// FFmpeg's own numbers for the matrix and range.
+    pub(super) fn raw_color(&self) -> (c_int, c_int) {
+        let raw = self.raw();
+        (raw.colorspace as c_int, raw.color_range as c_int)
+    }
+
     pub(super) fn raw_color_range(&self) -> sys::AVColorRange {
         self.raw().color_range
     }
@@ -287,9 +293,7 @@ impl Frame {
             return None;
         }
         let stride = usize::try_from(raw.linesize[index]).ok()?;
-        let format = pixel_format(raw.format)?;
-        // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
-        let descriptor = unsafe { sys::av_pix_fmt_desc_get(format).as_ref() }?;
+        let descriptor = super::format_descriptor(raw.format)?;
         let height = usize::try_from(raw.height).ok()?;
         let is_chroma = (index == 1 || index == 2) && descriptor.nb_components >= 3;
         let rows = if is_chroma {

@@ -1,8 +1,6 @@
-use media::{ColorInfo, ColorRange, Matrix, PlaneLayout, Primaries, Transfer};
-
-/// Brightness of SDR white in nits, per ITU-R BT.2408.
-const SDR_WHITE_NITS: f32 = 203.0;
-const DEFAULT_HDR_PEAK_NITS: f32 = 1000.0;
+use media::{
+    ColorInfo, ColorRange, DEFAULT_HDR_PEAK_NITS, Matrix, PlaneLayout, SDR_WHITE_NITS, Transfer,
+};
 
 /// scRGB's 1.0, in nits.
 const SCRGB_UNIT_NITS: f32 = 80.0;
@@ -73,8 +71,9 @@ impl ColorParams {
             Transfer::Hlg => 2.0,
             Transfer::Sdr | Transfer::Linear => 0.0,
         };
-        let gamut = gamut_to_bt709(color.primaries);
-        let wide_gamut = gamut != IDENTITY;
+        let gamut = color.primaries.to_bt709();
+        let wide_gamut = gamut.is_some();
+        let gamut = gamut.map_or(IDENTITY, |rows| rows.map(|[r, g, b]| [r, g, b, 0.0]));
         let peak = peak_nits.unwrap_or(DEFAULT_HDR_PEAK_NITS) / SDR_WHITE_NITS;
         ColorParams {
             rows,
@@ -129,25 +128,10 @@ const IDENTITY: [[f32; 4]; 3] = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-/// Linear RGB conversion from the source primaries to BT.709/sRGB primaries.
-fn gamut_to_bt709(primaries: Primaries) -> [[f32; 4]; 3] {
-    match primaries {
-        Primaries::Bt2020 => [
-            [1.6605, -0.5876, -0.0728, 0.0],
-            [-0.1246, 1.1329, -0.0083, 0.0],
-            [-0.0182, -0.1006, 1.1187, 0.0],
-        ],
-        Primaries::DciP3 => [
-            [1.2249, -0.2247, 0.0, 0.0],
-            [-0.0420, 1.0419, 0.0, 0.0],
-            [-0.0197, -0.0786, 1.0979, 0.0],
-        ],
-        Primaries::Bt601 | Primaries::Bt709 | Primaries::Unspecified => IDENTITY,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use media::Primaries;
+
     use super::*;
 
     const EIGHT_BIT: PlaneLayout = PlaneLayout {

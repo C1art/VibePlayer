@@ -393,10 +393,21 @@ impl<'a> CodecParams<'a> {
         pixel_format_name(self.raw.format)
     }
 
+    pub fn is_rgb(&self) -> bool {
+        super::is_rgb_format(self.raw.format)
+    }
+
     pub fn bits_per_raw_sample(&self) -> Option<u32> {
         u32::try_from(self.raw.bits_per_raw_sample)
             .ok()
             .filter(|&b| b > 0)
+    }
+
+    /// Whether samples have more than 8 bits.
+    pub fn is_high_bit_depth(&self) -> bool {
+        self.bits_per_raw_sample().is_some_and(|bits| bits > 8)
+            || super::format_descriptor(self.raw.format)
+                .is_some_and(|descriptor| descriptor.comp[0].depth > 8)
     }
 
     pub fn sample_aspect_ratio(&self) -> Option<(i32, i32)> {

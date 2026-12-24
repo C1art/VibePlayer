@@ -88,13 +88,11 @@ impl RgbaImage {
         let width = crop.width.clamp(1, self.width - x);
         let height = crop.height.clamp(1, self.height - y);
         let row = self.width as usize * 4;
-        let pixels = (y..y + height)
-            .flat_map(|line| {
-                let start = line as usize * row + x as usize * 4;
-                &self.pixels[start..start + width as usize * 4]
-            })
-            .copied()
-            .collect();
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for line in y..y + height {
+            let start = line as usize * row + x as usize * 4;
+            pixels.extend_from_slice(&self.pixels[start..start + width as usize * 4]);
+        }
         RgbaImage {
             width,
             height,
@@ -125,12 +123,10 @@ pub(crate) fn rgba_image(frame: &Frame) -> Result<RgbaImage, MediaError> {
         .plane(0)
         .ok_or_else(|| MediaError::Unsupported("picture without a plane".into()))?;
     let row = width as usize * 4;
-    let pixels = bytes
-        .chunks(stride.max(1))
-        .take(height as usize)
-        .flat_map(|line| &line[..row.min(line.len())])
-        .copied()
-        .collect();
+    let mut pixels = Vec::with_capacity(row * height as usize);
+    for line in bytes.chunks(stride.max(1)).take(height as usize) {
+        pixels.extend_from_slice(&line[..row.min(line.len())]);
+    }
     Ok(RgbaImage {
         width,
         height,
