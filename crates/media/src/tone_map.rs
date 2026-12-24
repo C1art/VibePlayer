@@ -55,7 +55,7 @@ impl ToneMap {
         let row = width as usize * 8;
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
         for line in bytes.chunks(stride.max(1)).take(height as usize) {
-            for pixel in line[..row.min(line.len())].chunks_exact(8) {
+            for pixel in line[..row.min(line.len())].as_chunks::<8>().0 {
                 let sample = |at: usize| {
                     let code = u16::from_le_bytes([pixel[at], pixel[at + 1]]);
                     self.light[usize::from(code >> (16 - TABLE_BITS))]
