@@ -1,0 +1,10 @@
+fill white
+stroke white
+stroke-width 36
+stroke-linejoin round
+polygon 196,140 196,308 330,224
+stroke none
+fill rgba(255,255,255,0.45)
+roundrectangle 128,372 384,396 12,12
+fill white
+roundrectangle 128,372 256,396 12,12
