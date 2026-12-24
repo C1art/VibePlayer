@@ -15,6 +15,10 @@ mod reader;
 mod subtitle_list;
 mod video_worker;
 
+/// How often a packet is offered to a decoder that says it is full, emptying it in between. A
+/// healthy one takes it at the second try; a broken one never does, and the packet is skipped.
+const SEND_ATTEMPTS: u32 = 16;
+
 pub use clock::{AnchorPair, AudioAnchor, AudioReading, Clock, Generation};
 pub use error::PlaybackError;
 pub use frame_queue::{FrameQueue, Shown, Timed};

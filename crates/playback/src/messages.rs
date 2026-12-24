@@ -1,6 +1,6 @@
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use audio::AudioControl;
 use crossbeam::atomic::AtomicCell;
@@ -102,6 +102,8 @@ pub(crate) struct Shared {
     audio_edits: Mutex<AudioEdits>,
     audio_edits_version: AtomicU64,
     quit: AtomicBool,
+    waiting: Mutex<()>,
+    changed: Condvar,
 }
 
 impl Shared {
@@ -113,6 +115,8 @@ impl Shared {
             audio_edits: Mutex::new(AudioEdits::default()),
             audio_edits_version: AtomicU64::new(0),
             quit: AtomicBool::new(false),
+            waiting: Mutex::new(()),
+            changed: Condvar::new(),
         }
     }
 
@@ -139,6 +143,7 @@ impl Shared {
 
     pub fn set_generation(&self, generation: Generation) {
         self.generation.store(generation.0, Ordering::Release);
+        self.notify();
     }
 
     /// Work for `generation` is no longer wanted.
@@ -152,5 +157,20 @@ impl Shared {
 
     pub fn quit(&self) {
         self.quit.store(true, Ordering::Release);
+        self.notify();
+    }
+
+    /// Wakes the thread in [`Shared::wait`]: a seek, a pause, or the end of one.
+    pub fn notify(&self) {
+        // Taking the lock means a waiter has either seen the change or is already waiting.
+        drop(self.waiting.lock());
+        self.changed.notify_all();
+    }
+
+    /// Sleeps for `time`, but not once `over` holds; it is checked again on each notice.
+    pub fn wait(&self, time: Duration, over: impl Fn() -> bool) {
+        if let Ok(guard) = self.waiting.lock() {
+            let _ = self.changed.wait_timeout_while(guard, time, |()| !over());
+        }
     }
 }

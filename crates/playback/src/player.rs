@@ -259,9 +259,7 @@ impl Player {
         }
         if self.playing {
             self.clock.play(now);
-            if let Some(audio) = &self.audio {
-                audio.set_paused(false);
-            }
+            self.set_audio_paused(false);
         }
     }
 
@@ -315,17 +313,20 @@ impl Player {
         self.playing = true;
         if !self.waiting_for_media {
             self.clock.play(now);
-            if let Some(audio) = &self.audio {
-                audio.set_paused(false);
-            }
+            self.set_audio_paused(false);
         }
     }
 
     pub fn pause(&mut self) {
         self.playing = false;
         self.clock.pause();
+        self.set_audio_paused(true);
+    }
+
+    fn set_audio_paused(&self, paused: bool) {
         if let Some(audio) = &self.audio {
-            audio.set_paused(true);
+            audio.set_paused(paused);
+            self.shared.notify();
         }
     }
 

@@ -6,11 +6,13 @@ use crossbeam::channel::{Receiver, RecvTimeoutError, SendTimeoutError, Sender};
 use cut::Ticks;
 use media::{StreamParams, VideoDecoder, VideoFrame, VideoOptions};
 
-use crate::Generation;
 use crate::messages::{DecodedVideo, Event, PacketMessage, Shared};
+use crate::{Generation, SEND_ATTEMPTS};
 
 /// How long without packets before an exact seek settles for the frame it holds.
 const STALL: Duration = Duration::from_millis(400);
+/// How often a full queue is looked at again; a seek or quit empties it, which wakes us anyway.
+const FULL_QUEUE_CHECK: Duration = Duration::from_millis(250);
 
 pub(crate) struct Setup {
     pub params: StreamParams,
@@ -121,7 +123,7 @@ fn run(setup: Setup) {
 
 impl Worker {
     fn decode(&mut self, packet: Option<&media::Packet>) -> Flow {
-        loop {
+        for _ in 0..SEND_ATTEMPTS {
             let accepted = match self.decoder.send(packet) {
                 Ok(accepted) => accepted,
                 Err(_) => return Flow::Continue,
@@ -133,6 +135,7 @@ impl Worker {
                 return Flow::Continue;
             }
         }
+        Flow::Continue
     }
 
     fn drain(&mut self) -> Flow {
@@ -195,7 +198,7 @@ impl Worker {
                     Flow::Continue
                 };
             }
-            match self.frames.send_timeout(message, Duration::from_millis(20)) {
+            match self.frames.send_timeout(message, FULL_QUEUE_CHECK) {
                 Ok(()) => return Flow::Continue,
                 Err(SendTimeoutError::Timeout(returned)) => message = returned,
                 Err(SendTimeoutError::Disconnected(_)) => return Flow::Stop,

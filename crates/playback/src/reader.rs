@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crossbeam::channel::{self, Receiver, SendTimeoutError, Sender};
+use crossbeam::channel::{self, Receiver, Select, Sender, TrySendError};
 use cut::{StreamIndex, Ticks, Timebase};
 use media::{Demuxer, MediaInfo, Packet, StreamDetails, StreamKind, SubtitleDecoder, VideoOptions};
 
@@ -406,24 +406,26 @@ impl Reader {
             return;
         };
         let message = PacketMessage::Packet(self.generation, mem::replace(packet, fresh));
-        self.send_responsively(sender.clone(), message);
+        self.send_responsively(sender, message);
     }
 
     /// Waits for room in a decoder's queue, but gives up as soon as a command or quit arrives,
     /// so seeks are never stuck behind a full queue.
-    fn send_responsively(&self, sender: Sender<PacketMessage>, mut message: PacketMessage) {
+    fn send_responsively(&self, sender: &Sender<PacketMessage>, mut message: PacketMessage) {
         loop {
-            match sender.send_timeout(message, Duration::from_millis(10)) {
-                Ok(()) | Err(SendTimeoutError::Disconnected(_)) => return,
-                Err(SendTimeoutError::Timeout(returned)) => {
-                    if self.shared.should_quit()
-                        || !self.commands.is_empty()
-                        || self.shared.is_stale(self.generation)
-                    {
-                        return;
-                    }
-                    message = returned;
-                }
+            match sender.try_send(message) {
+                Ok(()) | Err(TrySendError::Disconnected(_)) => return,
+                Err(TrySendError::Full(returned)) => message = returned,
+            }
+            if !self.commands.is_empty() || self.shared.is_stale(self.generation) {
+                return;
+            }
+            let mut room_or_command = Select::new();
+            room_or_command.send(sender);
+            // Also ready once the player is gone.
+            let command = room_or_command.recv(&self.commands);
+            if room_or_command.ready() == command {
+                return;
             }
         }
     }
