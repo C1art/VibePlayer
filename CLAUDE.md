@@ -24,7 +24,7 @@ Out of scope: joining different files, playlists, adding or editing subtitles, f
 ## Stack
 
 - Rust stable, edition 2024, target `x86_64-pc-windows-msvc`
-- UI: `egui` / `eframe`
+- UI: `egui` / `eframe`; `egui` is also a direct dependency, for `style`
 - GPU: `wgpu` (DX12, Vulkan fallback), WGSL shaders
 - Media: FFmpeg (GPL build, for `libx264`/`libx265` in smart cut and re-encoding) via our own safe wrapper over `ffmpeg-sys-next`, including `libavfilter`; re-encoding uses the GPU's encoder (NVENC, Quick Sync, AMF) when it opens, else `libx264`/`libx265`
 - Audio: `cpal` output; resampling, downmix, speed (`atempo`) and EQ run in `libavfilter`
@@ -50,6 +50,7 @@ Cargo workspace. Dependencies flow downward only; `cut` and `library` never depe
 - `crates/export/` — runs cut plans through `media`: stream copy, smart-cut heads, joining pieces, full video re-encode for crop/speed, audio re-encode, verification
 - `crates/update/` — release check, version comparison, ask-later and skipped-version rules, installer download
 - `crates/library/` — settings, recents, resume positions, cut sessions, update preferences in `%APPDATA%\VibePlayer`
+- `crates/style/` — the look and controls shared with the other Vibe apps; knows nothing about video or this app. Depends only on `egui` and `serde`, and stays identical to the copy in `C1art/VibeImage`: change both or neither
 - `vendor/egui-wgpu/` — egui-wgpu patched for HDR (scRGB) output; see `vendor/README.md` before upgrading egui
 - `installer/` — Inno Setup script (`vibeplayer.iss`)
 - `.github/workflows/windows-ci.yml` — Windows CI and releases (this agent can't push workflow files; propose changes for the user to commit)
