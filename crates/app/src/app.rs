@@ -73,6 +73,8 @@ impl VibePlayerApp {
         initial_file: Option<PathBuf>,
         instance_requests: Option<Receiver<PathBuf>>,
     ) -> VibePlayerApp {
+        // Segoe UI on Windows, read from disk; about 0.3 ms.
+        creation.egui_ctx.set_fonts(style::fonts());
         theme::apply(&creation.egui_ctx, settings.theme);
         let native_window = crate::os::NativeWindow::of(creation);
         crate::window_state::place(native_window, settings.window, &creation.egui_ctx);
