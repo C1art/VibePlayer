@@ -45,7 +45,7 @@ pub fn measured_bit_rate(source: &Path, stream: StreamIndex, plan: &CutPlan) -> 
         bytes += packet.data().len() as u64;
     }
     let seconds = (last - first?).display_seconds(timebase);
-    (seconds > 0.0).then(|| (bytes as f64 * 8.0 / seconds) as u64)
+    (seconds > 0.0).then_some((bytes as f64 * 8.0 / seconds) as u64)
 }
 
 #[cfg(test)]
