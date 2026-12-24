@@ -7,7 +7,7 @@ use library::AudioFormatChoice;
 use super::Editor;
 use super::export_dialog::labelled;
 use super::output::FormatBlocker;
-use crate::pickers::chip;
+use style::chip;
 
 /// The formats offered for audio alone, each with what it's for.
 const AUDIO_FORMATS: [(AudioFormatChoice, &str, &str); 4] = [

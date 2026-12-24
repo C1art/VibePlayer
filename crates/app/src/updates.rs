@@ -139,7 +139,7 @@ impl Updates {
             return false;
         };
         let mut changed = false;
-        crate::widgets::window("Update available")
+        style::window("Update available")
             .resizable(false)
             .title_bar(false)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -124.0))
@@ -168,8 +168,7 @@ impl Updates {
                 if let Some(download) = &self.download {
                     let fraction = fraction_of(download);
                     ui.add(egui::ProgressBar::new(fraction).text("Downloading…"));
-                    if crate::widgets::button(ui, crate::widgets::Kind::Secondary, None, "Cancel")
-                        .clicked()
+                    if crate::widgets::button(ui, style::Kind::Secondary, None, "Cancel").clicked()
                     {
                         download.cancel();
                     }
@@ -180,7 +179,8 @@ impl Updates {
                     ui.label(RichText::new(status).color(style::DANGER));
                 }
                 ui.horizontal(|ui| {
-                    use crate::widgets::{Kind, button};
+                    use crate::widgets::button;
+                    use style::Kind;
                     if button(ui, Kind::Primary, None, "Update").clicked() {
                         match release.installer.clone() {
                             Some(asset) if cfg!(windows) => {

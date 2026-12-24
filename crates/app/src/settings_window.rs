@@ -2,14 +2,13 @@ use std::path::Path;
 
 use eframe::egui::{self, RichText};
 use library::Settings;
-use style::ColorTheme;
+use style::{Kind, section_title};
 
 use crate::icons::Icon;
 use crate::os::{self, PendingDialog};
-use crate::pickers;
 use crate::theme;
 use crate::updates::Updates;
-use crate::widgets::{self, Kind, section_title};
+use crate::widgets;
 
 /// Which setting a folder dialog is choosing for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +46,7 @@ pub fn show(
     let changed = &mut outcome.settings_changed;
     let tab_id = egui::Id::unique("settings tab");
     let mut tab: Tab = ctx.data(|data| data.get_temp(tab_id)).unwrap_or_default();
-    widgets::window("Settings")
+    style::window("Settings")
         .open(open)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -56,7 +55,7 @@ pub fn show(
             ui.set_width(400.0);
             let labels = ["General", "Playback", "Editor"];
             let picked = TABS.iter().position(|&t| t == tab).unwrap_or(0);
-            if let Some(index) = pickers::tabs(ui, &labels, picked) {
+            if let Some(index) = style::tabs(ui, &labels, picked) {
                 tab = TABS[index];
             }
             ui.add_space(8.0);
@@ -106,8 +105,8 @@ fn saved_edits_row(ui: &mut egui::Ui, saved_edits: usize) -> bool {
 fn general(ui: &mut egui::Ui, settings: &mut Settings, updates: &mut Updates) -> bool {
     let mut changed = false;
     section_title(ui, "Color");
-    changed |= theme_swatches(ui, &mut settings.theme);
-    changed |= widgets::toggle(
+    changed |= style::color_swatches(ui, &mut settings.theme, theme::name);
+    changed |= style::toggle(
         ui,
         &mut settings.resume_playback,
         "Resume files where I left off",
@@ -115,7 +114,7 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings, updates: &mut Updates) ->
     .changed();
     ui.add_space(6.0);
     section_title(ui, "Updates");
-    changed |= widgets::toggle(
+    changed |= style::toggle(
         ui,
         &mut settings.updates.check_automatically,
         "Check for updates automatically",
@@ -147,7 +146,7 @@ fn playback(
 ) -> bool {
     let mut changed = false;
     section_title(ui, "Video");
-    changed |= widgets::toggle(ui, &mut settings.hardware_decoding, "Hardware decoding")
+    changed |= style::toggle(ui, &mut settings.hardware_decoding, "Hardware decoding")
         .on_hover_text(
             "Uses the GPU's video decoder and falls back to software automatically. Applies to \
              the next file.",
@@ -155,7 +154,7 @@ fn playback(
         .changed();
     if cfg!(windows) {
         ui.add_enabled_ui(settings.hardware_decoding, |ui| {
-            changed |= widgets::toggle(
+            changed |= style::toggle(
                 ui,
                 &mut settings.gpu_frames,
                 "Keep decoded video on the GPU",
@@ -166,7 +165,7 @@ fn playback(
             )
             .changed();
         });
-        changed |= widgets::toggle(ui, &mut settings.hdr_output, "HDR output")
+        changed |= style::toggle(ui, &mut settings.hdr_output, "HDR output")
             .on_hover_text(
                 "Shows HDR video with its full brightness instead of toning it down, when \
                  Windows HDR is on as VibePlayer starts. Applies at the next start.",
@@ -178,15 +177,15 @@ fn playback(
     ui.horizontal(|ui| {
         ui.label("Skip buttons and arrow keys")
             .on_hover_text("How far the skip buttons and the arrow keys jump");
-        let step = settings.seek_step_seconds as f32 / 30.0;
-        if let Some(value) = widgets::thin_slider(ui, step, 120.0) {
+        let mut value = settings.seek_step_seconds as f32 / 30.0;
+        if style::slider(ui, &mut value, 0.0, 120.0).changed() {
             let seconds = ((value * 30.0).round() as u32).clamp(1, 30);
             if seconds != settings.seek_step_seconds {
                 settings.seek_step_seconds = seconds;
                 changed = true;
             }
         }
-        widgets::chip(ui, &format!("{}s", settings.seek_step_seconds));
+        style::value_chip(ui, &format!("{}s", settings.seek_step_seconds));
     });
     ui.add_space(6.0);
     section_title(ui, "Snapshots");
@@ -208,15 +207,15 @@ fn editor(
     let mut changed = false;
     let editor = &mut settings.editor;
     section_title(ui, "Cutting");
-    changed |= widgets::toggle(ui, &mut editor.snap_to_keyframes, "Snap to keyframes")
+    changed |= style::toggle(ui, &mut editor.snap_to_keyframes, "Snap to keyframes")
         .on_hover_text("The start and splits stick to keyframes, where a cut stays lossless")
         .changed();
-    changed |= widgets::toggle(ui, &mut editor.smart_cut, "Frame-accurate cuts (smart cut)")
+    changed |= style::toggle(ui, &mut editor.smart_cut, "Frame-accurate cuts (smart cut)")
         .on_hover_text("Re-encodes only the frames up to the next keyframe; the rest is copied")
         .changed();
     ui.horizontal(|ui| {
         ui.label("Split shortcut");
-        widgets::chip(ui, &crate::shortcuts::label(&editor.split_key))
+        style::value_chip(ui, &crate::shortcuts::label(&editor.split_key))
             .on_hover_text("Change it in the keyboard shortcuts (F1)");
     });
     ui.add_space(6.0);
@@ -228,7 +227,7 @@ fn editor(
         let picked = cut::VideoQuality::ALL
             .iter()
             .position(|&quality| quality == editor.video_quality);
-        if let Some(index) = pickers::chips(ui, &labels, picked) {
+        if let Some(index) = style::chips(ui, &labels, picked) {
             editor.video_quality = cut::VideoQuality::ALL[index];
             changed = true;
         }
@@ -270,34 +269,6 @@ fn about(ui: &mut egui::Ui) {
     });
 }
 
-/// A row of color dots, one per theme. Returns whether the choice changed.
-fn theme_swatches(ui: &mut egui::Ui, chosen: &mut ColorTheme) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        for candidate in ColorTheme::ALL {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-            let painter = ui.painter();
-            let selected = *chosen == candidate;
-            if selected || response.hovered() {
-                let ring = if selected {
-                    style::TEXT
-                } else {
-                    style::TEXT_DIM
-                };
-                painter.circle_stroke(rect.center(), 12.0, egui::Stroke::new(2.0, ring));
-            }
-            painter.circle_filled(rect.center(), 9.0, candidate.accent());
-            if response.on_hover_text(theme::name(candidate)).clicked() && !selected {
-                *chosen = candidate;
-                changed = true;
-            }
-        }
-    });
-    changed
-}
-
 /// A folder setting: the video's own folder, or one the user picked.
 fn folder_row(
     ui: &mut egui::Ui,
@@ -316,7 +287,7 @@ fn folder_row(
             || "Next to the video".to_owned(),
             |folder| folder.display().to_string(),
         );
-        widgets::chip(ui, &shown).on_hover_text(full);
+        style::value_chip(ui, &shown).on_hover_text(full);
         if folder.is_some()
             && widgets::icon_button(ui, Icon::Close, 26.0, "Use the video's folder again").clicked()
         {

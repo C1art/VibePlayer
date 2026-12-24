@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Layout, RichText, Sense, TextureHandle, vec2};
 use library::RecentFile;
+use style::Kind;
 
 use crate::actions::Action;
 use crate::icons::{self, Icon};
 use crate::theme;
-use crate::widgets::{self, Kind};
+use crate::widgets;
 
 /// The screen shown with no file open.
 pub fn show(
@@ -59,7 +60,7 @@ pub fn show(
                 ui.add_space(30.0);
                 ui.allocate_ui_with_layout(vec2(420.0, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.horizontal(|ui| {
-                        widgets::section_title(ui, "Recent");
+                        style::section_title(ui, "Recent");
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if text_link(ui, "Clear history").clicked() {
                                 actions.push(Action::ClearRecents);

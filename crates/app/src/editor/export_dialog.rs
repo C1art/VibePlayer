@@ -5,14 +5,14 @@ use ::export::PieceLayout;
 use cut::VideoQuality;
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use library::{ContainerChoice, OutputChoice, SizeChoice};
+use style::{Kind, chips, section_title};
 
 use super::panel::clock;
 use super::summary::{Status, Summary};
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
-use crate::pickers::chips;
 use crate::theme;
-use crate::widgets::{self, Kind, button, button_enabled, section_title};
+use crate::widgets::{self, button, button_enabled};
 
 const WIDTH: f32 = 440.0;
 /// Longer GIFs get very big.
@@ -26,7 +26,7 @@ pub(super) fn show(
     actions: &mut Vec<EditorAction>,
 ) {
     let modal = egui::Modal::new(egui::Id::unique("export window"))
-        .frame(widgets::card_frame().inner_margin(22))
+        .frame(style::card_frame().inner_margin(22))
         .show(ctx, |ui| {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -121,10 +121,10 @@ fn choices(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         && editor.has_subtitles()
     {
         changed |=
-            widgets::toggle(ui, &mut editor.choices.keep_subtitles, "Keep subtitles").changed();
+            style::toggle(ui, &mut editor.choices.keep_subtitles, "Keep subtitles").changed();
     }
     if editor.output_choice() != OutputChoice::Gif {
-        changed |= widgets::toggle(ui, &mut editor.choices.strip_metadata, "Remove metadata")
+        changed |= style::toggle(ui, &mut editor.choices.strip_metadata, "Remove metadata")
             .on_hover_text(
                 "Leaves out the title, dates, places and camera details; track languages stay",
             )
@@ -200,7 +200,7 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
     }
     if !reencoded {
         let available = editor.smart_cut_unavailable.is_none();
-        let response = widgets::toggle_enabled(
+        let response = style::toggle_enabled(
             ui,
             &mut editor.smart_cut,
             "Frame-accurate cuts (smart cut)",

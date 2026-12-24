@@ -2,14 +2,14 @@
 
 use cut::Ticks;
 use eframe::egui::{self, Align, Layout, Rect, RichText, pos2, vec2};
+use style::{Kind, badge};
 
 use super::layout::TOOLBAR_HEIGHT;
 use super::panel::clock;
 use super::summary::Summary;
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
-use crate::pickers::icon_toggle;
-use crate::widgets::{self, Kind, badge, button, button_enabled, icon_button};
+use crate::widgets::{self, button, button_enabled, icon_button, icon_toggle};
 
 /// Leaving on the left with the file's name; opening another file and settings on the right.
 pub(super) fn header(
@@ -159,12 +159,13 @@ fn cutting(
         && icon_toggle(
             ui,
             Icon::Magnet,
-            &mut editor.snap_to_keyframes,
+            editor.snap_to_keyframes,
             "Snap to keyframes: the start and splits stick to keyframes, where a cut stays \
              lossless",
         )
-        .changed()
+        .clicked()
     {
+        editor.snap_to_keyframes = !editor.snap_to_keyframes;
         actions.push(EditorAction::PreferencesChanged);
     }
     ui.add_enabled_ui(editor.can_undo(), |ui| {
@@ -207,16 +208,10 @@ fn saving(
     }
     let preview = "Preview mode (P): playing plays the edit, skipping deleted pieces and \
                    stopping at the end";
-    let kind = if editor.preview_mode {
-        Kind::Toggled
-    } else {
-        Kind::Secondary
-    };
     let toggled = if compact {
-        let mut on = editor.preview_mode;
-        icon_toggle(ui, Icon::Play, &mut on, preview).clicked()
+        icon_toggle(ui, Icon::Play, editor.preview_mode, preview).clicked()
     } else {
-        button(ui, kind, Some(Icon::Play), "Preview")
+        widgets::switch_button(ui, Icon::Play, "Preview", editor.preview_mode)
             .on_hover_text(preview)
             .clicked()
     };

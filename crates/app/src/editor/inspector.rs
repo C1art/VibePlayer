@@ -5,14 +5,14 @@ use cut::{Aspect, Ticks};
 use eframe::egui::{self, Margin, Rect, RichText};
 use media::{Decibels, Sound, Speed, TrackEdit};
 use playback::AudioSelection;
+use style::{Kind, chips, section_title};
 
 use super::edits::PieceSetting;
 use super::panel::clock;
 use super::{Editor, EditorAction};
 use crate::actions::SPEEDS;
 use crate::controls::format_speed;
-use crate::pickers::chips;
-use crate::widgets::{self, Kind, balance_slider, button_enabled, menu_pill, section_title};
+use crate::widgets::{balance_slider, button_enabled, menu_pill};
 
 pub(super) fn show(
     ui: &mut egui::Ui,
@@ -71,7 +71,7 @@ fn piece_header(ui: &mut egui::Ui, editor: &mut Editor) {
         );
     });
     let mut kept = piece.kept;
-    if widgets::toggle(ui, &mut kept, "Include in the export")
+    if style::toggle(ui, &mut kept, "Include in the export")
         .on_hover_text("Off leaves this piece out (D)")
         .changed()
     {
@@ -204,7 +204,7 @@ fn sound(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction>
         return;
     }
     let mut muted = shown.sound == Sound::Muted;
-    if widgets::toggle(ui, &mut muted, "Mute").changed() {
+    if style::toggle(ui, &mut muted, "Mute").changed() {
         let sound = if muted { Sound::Muted } else { Sound::On };
         editor.edit_audio(|edit| edit.sound = sound);
         actions.push(EditorAction::AudioChanged);

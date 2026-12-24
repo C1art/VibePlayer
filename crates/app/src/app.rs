@@ -798,7 +798,7 @@ fn paint_audio_only(
 
 fn paint_title(ui: &egui::Ui, area: Rect, name: &str) {
     let band = Rect::from_min_max(area.min, egui::pos2(area.right(), area.top() + 70.0));
-    crate::widgets::vertical_fade(
+    style::vertical_fade(
         ui,
         band,
         Color32::from_black_alpha(170),

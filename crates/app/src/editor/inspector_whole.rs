@@ -5,13 +5,14 @@ use cut::Ticks;
 use eframe::egui::{self, Align, Layout, RichText};
 use media::Rotation;
 use playback::SeekMode;
+use style::{Kind, section_title, value_chip};
 
 use super::inspector::dim;
 use super::panel::clock;
 use super::whole::MAX_AUDIO_SHIFT;
 use super::{Editor, EditorAction};
 use crate::icons::Icon;
-use crate::widgets::{self, Kind, button, chip, icon_button, section_title};
+use crate::widgets::{self, button, icon_button};
 
 pub(super) fn show(
     ui: &mut egui::Ui,
@@ -50,7 +51,7 @@ fn trim(ui: &mut egui::Ui, editor: &Editor, position: Ticks, actions: &mut Vec<E
                 Layout::left_to_right(Align::Center),
                 |ui| dim(ui, label),
             );
-            if chip(ui, &clock(at))
+            if value_chip(ui, &clock(at))
                 .on_hover_text("Go there")
                 .interact(egui::Sense::click())
                 .clicked()
@@ -133,7 +134,7 @@ fn tracks(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction
             } else {
                 format!("Keep {short}")
             };
-            if widgets::toggle(ui, &mut kept, &label)
+            if style::toggle(ui, &mut kept, &label)
                 .on_hover_text(full.as_str())
                 .changed()
             {
@@ -148,7 +149,7 @@ fn tracks(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction
     }
     if kept > 1 {
         let mut merge = editor.merges_tracks();
-        if widgets::toggle(ui, &mut merge, "Mix into one track")
+        if style::toggle(ui, &mut merge, "Mix into one track")
             .on_hover_text("Export the kept tracks as a single track")
             .changed()
         {
@@ -156,7 +157,7 @@ fn tracks(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<EditorAction
         }
     }
     let mut normalize = editor.normalizes();
-    if widgets::toggle(ui, &mut normalize, "Even out loudness")
+    if style::toggle(ui, &mut normalize, "Even out loudness")
         .on_hover_text("Brings the sound to a standard loudness (−14 LUFS) without clipping")
         .changed()
     {

@@ -4,7 +4,7 @@
 use eframe::egui::{self, Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use library::KeyBinding;
 
-use crate::{shortcuts, widgets};
+use crate::shortcuts;
 
 /// One key as printed on the keyboard.
 #[derive(Clone, Copy)]
@@ -140,7 +140,7 @@ pub fn is_capturing(ctx: &egui::Context) -> bool {
 pub fn show(ctx: &egui::Context, open: &mut bool, split: &mut KeyBinding) -> bool {
     let mut changed = false;
     let max_height = (ctx.content_rect().height() * 0.75).clamp(200.0, 560.0);
-    widgets::window("Keyboard shortcuts")
+    style::window("Keyboard shortcuts")
         .open(open)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -155,7 +155,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, split: &mut KeyBinding) -> boo
                         if index > 0 {
                             ui.add_space(12.0);
                         }
-                        widgets::section_title(ui, title);
+                        style::section_title(ui, title);
                         ui.add_space(2.0);
                         for row in *rows {
                             match row.keys {
