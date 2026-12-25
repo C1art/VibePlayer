@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crossbeam::channel::{self, Receiver, SendTimeoutError, Sender};
+use crossbeam::channel::{self, Receiver, Select, Sender, TrySendError};
 use cut::{StreamIndex, Ticks, Timebase};
-use media::{Demuxer, MediaInfo, Packet, StreamKind, SubtitleDecoder, VideoOptions};
+use media::{Demuxer, MediaInfo, Packet, StreamDetails, StreamKind, SubtitleDecoder, VideoOptions};
 
+use crate::continuity::Continuity;
 use crate::messages::{
     AudioSelection, Command, DecodedVideo, Event, Opened, PacketMessage, Shared,
 };
@@ -60,6 +61,8 @@ struct Reader {
     commands: Receiver<Command>,
     events: Sender<Event>,
     generation: Generation,
+    /// Only for formats whose timestamps can jump.
+    continuity: Option<Continuity>,
     video: Route,
     audio: Route,
     subtitle: Option<(StreamIndex, SubtitleDecoder)>,
@@ -85,9 +88,14 @@ fn run(setup: ReaderSetup) {
         .streams_of(StreamKind::Subtitle)
         .find(|s| s.is_default)
         .map(|s| s.index);
-    let video_size = info
-        .video()
-        .map_or((1920, 1080), |(_, video)| (video.width, video.height));
+    let video_size = match video_stream.and_then(|stream| info.stream(stream)) {
+        Some(stream) => match &stream.details {
+            StreamDetails::Video(video) => (video.width, video.height),
+            _ => (1920, 1080),
+        },
+        None => (1920, 1080),
+    };
+    let continuity = demuxer.timestamps_may_jump().then(Continuity::default);
     let mut reader = Reader {
         demuxer,
         info,
@@ -95,6 +103,7 @@ fn run(setup: ReaderSetup) {
         commands: setup.commands,
         events: setup.events,
         generation: Generation::default(),
+        continuity,
         video: Route::none(),
         audio: Route::none(),
         subtitle: None,
@@ -108,7 +117,7 @@ fn run(setup: ReaderSetup) {
     reader.select_subtitle(subtitle_stream);
     reader.apply_selection();
     let opened = Opened {
-        info: reader.info.clone(),
+        info: Arc::new(reader.info.clone()),
         video: reader.video.streams.first().copied(),
         audio,
         subtitle: reader.subtitle.as_ref().map(|(stream, _)| *stream),
@@ -288,6 +297,9 @@ impl Reader {
 
     fn seek(&mut self, generation: Generation, target: Ticks, exact: bool) {
         self.generation = generation;
+        if let Some(continuity) = &mut self.continuity {
+            continuity.reset();
+        }
         let start = self.info.start_time;
         if self.seek_demuxer(start + target).is_err() {
             let _ = self.demuxer.seek(start);
@@ -338,7 +350,36 @@ impl Reader {
         }
     }
 
+    /// Moves a packet from the file's time to the engine's, which never jumps.
+    fn restamp(&mut self, packet: &mut Packet) {
+        let Some(continuity) = &mut self.continuity else {
+            return;
+        };
+        let stream = packet.stream_index();
+        let times = (packet.pts(), packet.dts());
+        let (Some(time), Some(timebase)) = (times.1.or(times.0), self.demuxer.timebase(stream))
+        else {
+            return;
+        };
+        let time = time.rescale(timebase, Timebase::MICROS) - self.info.start_time;
+        let is_subtitle = self.subtitle.as_ref().is_some_and(|(s, _)| *s == stream);
+        let (offset, jump) = if is_subtitle {
+            (continuity.offset(), None)
+        } else {
+            continuity.place(stream, time)
+        };
+        if let Some(jump) = jump {
+            let _ = self.events.send(Event::Jump(self.generation, jump));
+        }
+        if offset != Ticks::ZERO {
+            let offset = offset.rescale(Timebase::MICROS, timebase);
+            let moved = |time: Option<Ticks>| time.map(|time| time + offset);
+            packet.set_timestamps(moved(times.0), moved(times.1));
+        }
+    }
+
     fn route(&mut self, packet: &mut Packet) {
+        self.restamp(packet);
         let stream = packet.stream_index();
         if let Some((subtitle_stream, decoder)) = &mut self.subtitle
             && *subtitle_stream == stream
@@ -365,24 +406,26 @@ impl Reader {
             return;
         };
         let message = PacketMessage::Packet(self.generation, mem::replace(packet, fresh));
-        self.send_responsively(sender.clone(), message);
+        self.send_responsively(sender, message);
     }
 
     /// Waits for room in a decoder's queue, but gives up as soon as a command or quit arrives,
     /// so seeks are never stuck behind a full queue.
-    fn send_responsively(&self, sender: Sender<PacketMessage>, mut message: PacketMessage) {
+    fn send_responsively(&self, sender: &Sender<PacketMessage>, mut message: PacketMessage) {
         loop {
-            match sender.send_timeout(message, Duration::from_millis(10)) {
-                Ok(()) | Err(SendTimeoutError::Disconnected(_)) => return,
-                Err(SendTimeoutError::Timeout(returned)) => {
-                    if self.shared.should_quit()
-                        || !self.commands.is_empty()
-                        || self.shared.is_stale(self.generation)
-                    {
-                        return;
-                    }
-                    message = returned;
-                }
+            match sender.try_send(message) {
+                Ok(()) | Err(TrySendError::Disconnected(_)) => return,
+                Err(TrySendError::Full(returned)) => message = returned,
+            }
+            if !self.commands.is_empty() || self.shared.is_stale(self.generation) {
+                return;
+            }
+            let mut room_or_command = Select::new();
+            room_or_command.send(sender);
+            // Also ready once the player is gone.
+            let command = room_or_command.recv(&self.commands);
+            if room_or_command.ready() == command {
+                return;
             }
         }
     }

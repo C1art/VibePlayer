@@ -1,7 +1,9 @@
 //! Pieces with edits of their own: crop, speed and audio level per piece. Run with
 //! `cargo test -p export -- --ignored`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cut::{Crop, CutPlan, Ticks, Timebase, TrimRequest, VideoQuality};
@@ -11,19 +13,7 @@ use media::{
     VideoDecoder, VideoFrame, VideoOptions,
 };
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(name)
-}
-
-fn output(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibeplayer-per-piece-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
-}
+use common::{fixture, output};
 
 /// A time `seconds` into the video, in its stream's ticks.
 fn at(source: &Path, seconds: f64) -> Ticks {

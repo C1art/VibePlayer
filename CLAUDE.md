@@ -65,7 +65,8 @@ Cargo workspace. Dependencies flow downward only; `cut` and `library` never depe
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Test: `cargo test -p <crate>` or `cargo test --workspace`
 - Before building, set `FFMPEG_DIR` to a shared GPL FFmpeg build, 8.1 or newer (BtbN `win64-gpl-shared`); without `libx264`/`libx265` smart cut is unavailable.
-- Linux also builds and tests, for development only; it needs `pkg-config` and the ALSA, X11 and FFmpeg dev packages. Without a sound card, run `pulseaudio -D` so audio-clock paths are exercised.
+- Linux also builds and tests, for development only; it needs `pkg-config` and the ALSA, X11 and FFmpeg dev packages. Without a sound card, run `pulseaudio -D` so audio-clock paths are exercised (two `playback` timing tests then run late, as its fake device buffers over a second).
+- Windows code can be checked from Linux: `mingw-w64`, the `x86_64-pc-windows-gnu` target and `FFMPEG_DIR` build it, and Wine runs the tests against the FFmpeg that ships.
 - Release: bump `version` in the root `Cargo.toml` and merge to `main`; CI creates the `vX.Y.Z` tag and release with `VibePlayer-X.Y.Z-setup.exe`, which the updater looks for. Only bump the version when the user asks for a release or agrees to one.
 
 After every change, in order: format, lint, test the changed crate. Test the whole workspace before committing.
@@ -75,19 +76,21 @@ After every change, in order: format, lint, test the changed crate. Test the who
 - **Time:** integer `Ticks` with a rational timebase; `f64` seconds only for display. The player timeline is microseconds from the file's start time; cut points use the source stream's timebase (absolute, so add the file start time when converting).
 - **Threads:** the UI thread never decodes, does I/O or waits on a channel. Workers report back over `crossbeam` channels, polled each frame.
 - **Audio callback:** no allocation, locks, blocking or logging. Reads only a pre-filled lock-free queue.
-- **Clock:** audio is master; video drops or repeats frames to follow. No audio → monotonic system clock. Playback speed uses `atempo`, never pitch-shifting.
-- **Seeking:** seek to the prior keyframe, decode and discard to the target. Scrubbing uses keyframes only. A generation counter discards stale frames after each seek.
+- **Clock:** audio is master; video drops or repeats frames to follow. No audio → monotonic system clock. Playback speed uses `atempo`, never pitch-shifting. A few seconds into a pause the sound device stops, and no thread may poll: paused playback uses no CPU.
+- **Seeking:** seek to the prior keyframe, decode and discard to the target. Scrubbing uses keyframes only. A generation counter discards stale frames after each seek. Only MP4 and Matroska find keyframes themselves; `Demuxer::seek_stream` searches for them in the rest (`media/src/seek.rs`).
+- **Jumping timestamps:** streams joined or edited elsewhere can jump in time; the reader closes the jumps up (`playback/src/continuity.rs`), and `Player` maps back to file times for the editor and snapshots. Raw streams have no timestamps: frames follow each other at the stream's rate.
 - **Hardware decode:** on any failure, mid-stream included, fall back to software silently.
-- **Color:** use the stream's own matrix, primaries, transfer and range. HDR passes through as scRGB `Rgba16Float` or is tone mapped to SDR.
+- **Color:** use the stream's own matrix, primaries, transfer and range. HDR passes through as scRGB `Rgba16Float` or is tone mapped to SDR. Stills, GIFs and re-encodes show the same colors as playback (`media/src/tone_map.rs` mirrors the shader). Name matrix and range on both sides of every `scale` filter, and test on FFmpeg 8 as well as the older one Linux distributions have: they guess differently.
 - **Subtitles:** embedded tracks only, text and bitmap. Never load, add or edit subtitle files.
 - **Export:**
-  - Video packets are copied byte-for-byte unless the user asks for crop, speed, a smaller size or a GIF; rotation only changes the tag. The opt-in smart cut (H.264/HEVC) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
+  - Video packets are copied byte-for-byte unless the user asks for crop, speed, a smaller size or a GIF; rotation only changes the tag. An opened GIF is redrawn unless only its end is cut. The opt-in smart cut (H.264/HEVC, not RGB or greyscale) re-encodes only frames from each piece's start up to the next keyframe (no B-frames, parameter sets in-band, the source's sent again before the first copied keyframe), and the editor states how many.
   - Crop, speed or a smaller size re-encode the whole video (GPU encoder if one opens, else CPU) at a quality the user picks. The editor says plainly, before export, that the video will be re-encoded and why; it never re-encodes without saying so.
   - Audio is copied unless volume, EQ, mute, speed, merging, loudness, a delay or conversion to another format change it, or kept pieces are joined into one file (audio frames don't line up at the joins); then only audio is re-encoded, and the editor says so.
   - The UI shows where each cut actually lands before export. Never move a cut point silently.
   - Keep every stream (subtitles included), metadata and chapters unless the user drops them. Rebase timestamps to zero.
   - Write to a temp file, verify by probing, then rename. Never overwrite a source.
 - **Single instance:** a second launch forwards its file to the running window over a per-user named pipe (Unix socket on Linux) and exits.
+- **Screen:** kept on while a video plays, and the PC kept awake while audio plays or an export runs.
 - **Updates:** check on a worker at every launch (and daily while the app stays open), never slowing startup; a newer release prompts right away. "Update" downloads the release's installer, runs it and exits; nothing downloads or installs otherwise. "Ask later" asks again on the next check. "Skip this version" stays quiet until a newer one. A failed check is silent.
 - **Bad media:** files are untrusted. Corrupt input yields an error or a skipped frame, never a panic or hang.
 - **FFmpeg:** raw pointers live in owning types with `Drop`; only safe APIs leave `media/src/ffi/`. Every `unsafe` block has a `// SAFETY:` comment.

@@ -44,6 +44,53 @@ impl ColorInfo {
         }
     }
 
+    /// Options that tell FFmpeg's `scale` filter what the pictures coming in are. Without them
+    /// it takes any that don't say for BT.601.
+    pub(crate) fn scale_input(self) -> String {
+        self.scale_options("in")
+    }
+
+    /// Options that tell it what to make.
+    pub(crate) fn scale_output(self) -> String {
+        self.scale_options("out")
+    }
+
+    fn scale_options(self, side: &str) -> String {
+        let matrix = match self.matrix {
+            Matrix::Rgb => return format!("{side}_range=full"),
+            Matrix::Bt601 => "bt601",
+            Matrix::Bt2020 => "bt2020",
+            Matrix::Bt709 | Matrix::Unspecified => "bt709",
+        };
+        let range = match self.range {
+            ColorRange::Full => "full",
+            ColorRange::Limited | ColorRange::Unspecified => "limited",
+        };
+        format!("{side}_color_matrix={matrix}:{side}_range={range}")
+    }
+
+    /// This, with what it leaves open taken from `other`.
+    pub(crate) fn or(self, other: ColorInfo) -> ColorInfo {
+        ColorInfo {
+            matrix: match self.matrix {
+                Matrix::Unspecified => other.matrix,
+                known => known,
+            },
+            primaries: match self.primaries {
+                Primaries::Unspecified => other.primaries,
+                known => known,
+            },
+            transfer: match self.transfer {
+                Transfer::Sdr => other.transfer,
+                known => known,
+            },
+            range: match self.range {
+                ColorRange::Unspecified => other.range,
+                known => known,
+            },
+        }
+    }
+
     pub fn is_hdr(&self) -> bool {
         matches!(self.transfer, Transfer::Pq | Transfer::Hlg)
     }
@@ -67,6 +114,26 @@ pub enum Primaries {
     DciP3,
     #[default]
     Unspecified,
+}
+
+impl Primaries {
+    /// Linear RGB in these primaries to linear BT.709/sRGB RGB, as matrix rows; `None` when
+    /// nothing needs converting.
+    pub fn to_bt709(self) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Primaries::Bt2020 => Some([
+                [1.6605, -0.5876, -0.0728],
+                [-0.1246, 1.1329, -0.0083],
+                [-0.0182, -0.1006, 1.1187],
+            ]),
+            Primaries::DciP3 => Some([
+                [1.2249, -0.2247, 0.0],
+                [-0.0420, 1.0419, 0.0],
+                [-0.0197, -0.0786, 1.0979],
+            ]),
+            Primaries::Bt601 | Primaries::Bt709 | Primaries::Unspecified => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

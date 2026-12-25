@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
@@ -10,6 +11,9 @@ use crate::{AudioError, Volume};
 
 /// Seconds of audio the queue can hold ahead of the device.
 const QUEUE_SECONDS: u32 = 1;
+/// How long a pause lasts before the device is stopped too. A running device keeps the PC from
+/// going to sleep, even while it plays silence.
+const STOP_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputFormat {
@@ -30,9 +34,11 @@ struct Shared {
 
 /// An open output device. Owns the stream; keep it on the thread that created it.
 pub struct AudioOutput {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
     shared: Arc<Shared>,
     format: OutputFormat,
+    paused_since: Option<Instant>,
+    stopped: bool,
 }
 
 /// A thread-safe handle for pausing, volume and clock reads.
@@ -80,9 +86,11 @@ impl AudioOutput {
             .play()
             .map_err(|e| AudioError::Device(e.to_string()))?;
         Ok(AudioOutput {
-            _stream: stream,
+            stream,
             shared,
             format,
+            paused_since: None,
+            stopped: false,
         })
     }
 
@@ -95,6 +103,33 @@ impl AudioOutput {
             shared: Arc::clone(&self.shared),
             format: self.format,
         }
+    }
+
+    /// Stops the device once playback has been paused for a while, and starts it again when
+    /// playback goes on. Call this regularly.
+    pub fn follow_pause(&mut self) {
+        if !self.shared.paused.load(Ordering::Acquire) {
+            self.start();
+        } else if !self.stopped
+            && self.paused_since.get_or_insert_with(Instant::now).elapsed() >= STOP_AFTER
+        {
+            self.stopped = self.stream.pause().is_ok();
+        }
+    }
+
+    /// Starts a stopped device, so it is ready when playback goes on.
+    pub fn start(&mut self) {
+        self.paused_since = None;
+        if self.stopped {
+            self.stopped = false;
+            if self.stream.play().is_err() {
+                self.shared.device_lost.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
     }
 
     /// Queues interleaved samples; returns how many fit. Never blocks.

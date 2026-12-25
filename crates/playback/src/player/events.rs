@@ -45,6 +45,11 @@ impl Player {
                     }
                 }
                 Event::VideoEnded(generation) => self.video_ended |= generation == self.generation,
+                Event::Jump(generation, jump) => {
+                    if generation == self.generation {
+                        self.jumps.push(jump);
+                    }
+                }
                 Event::AudioEnded(generation) => self.audio_ended |= generation == self.generation,
             }
         }
@@ -171,6 +176,7 @@ impl Player {
             self.ended = true;
             self.pause();
             let end = self.duration().unwrap_or(self.position());
+            self.jumps.clear();
             self.clock.jump(now, end);
         }
     }

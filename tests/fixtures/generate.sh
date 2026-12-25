@@ -91,6 +91,35 @@ ff -f lavfi -i "sine=frequency=440:sample_rate=16000:duration=3" -ac 2 tone.wav
 ff -f lavfi -i "$tone:duration=2" -af "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0" \
   -c:a aac -b:a 96k surround.m4a
 
+# Two 5.1 tracks in the layout AC-3 calls 5.1(side), each a tone in one channel.
+ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=2" \
+  -f lavfi -i "aevalsrc=0.4*sin(2*PI*440*t)|0|0|0|0|0:s=48000:d=2:c=5.1(side)" \
+  -f lavfi -i "aevalsrc=0|0|0|0|0.4*sin(2*PI*880*t)|0:s=48000:d=2:c=5.1(side)" \
+  -map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p \
+  -c:a ac3 -b:a 192k two_surround.mkv
+
+# The container and the video disagree on the shape of the pixels, as in many DVD rips.
+ff -f lavfi -i "testsrc2=size=160x90:rate=25:duration=1" -vf setsar=12/11 \
+  -c:v libx264 -preset veryfast -crf 36 -pix_fmt yuv420p one_shape.mp4
+ff -i one_shape.mp4 -c copy -aspect 160:67 pixel_shapes.mkv
+rm one_shape.mp4
+
+# One flat color, RGB 16/160/64, stored in ways that are easily converted wrong: full range as
+# phones record, HD without tags, and RGB. HDR10 grey at SDR white (203 nits).
+flat="color=c=0x10A040:rate=25:duration=2"
+x264="-c:v libx264 -preset veryfast -qp 8 -g 25"
+ff -f lavfi -i "$flat:size=160x90,format=gbrp" -vf "scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p" \
+  $x264 -colorspace bt709 -color_range pc full_range.mp4
+ff -f lavfi -i "$flat:size=1280x720,format=gbrp" -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+setparams=colorspace=unknown:range=unknown" $x264 untagged_hd.mp4
+ff -f lavfi -i "$flat:size=160x90,format=gbrp" -c:v libx264rgb -preset veryfast -qp 0 -g 25 -pix_fmt rgb24 rgb.mkv
+ff -f lavfi -i "color=c=black:rate=25:duration=1:size=160x90,format=yuv420p10le,geq=lum=573:cb=512:cr=512" \
+  -c:v libx265 -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:log-level=error" \
+  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc hdr_white.mkv
+
+# Bare video without a container or any timestamps, as some cameras write.
+ff -i h264_bframes.mp4 -an -c copy -bsf:v h264_mp4toannexb raw.h264
+
 # Truncated: the general fixture cut off partway through its media data.
 head -c 40000 h264_bframes.mp4 > truncated.mp4
 

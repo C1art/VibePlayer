@@ -7,7 +7,7 @@ use cut::Timebase;
 use ffmpeg_sys_next as sys;
 
 use super::{CodecContext, CodecParams, c_string, check, rational};
-use crate::MediaError;
+use crate::{ColorRange, Matrix, MediaError};
 
 /// Everything a whole-video encoder needs up front, before the first frame.
 pub struct VideoEncoderSpec<'a> {
@@ -17,6 +17,8 @@ pub struct VideoEncoderSpec<'a> {
     pub timebase: Timebase,
     pub frame_rate: Option<(i32, i32)>,
     pub sample_aspect_ratio: (i32, i32),
+    pub matrix: Matrix,
+    pub range: ColorRange,
     /// Keyframe interval in frames.
     pub gop: i32,
     pub threads: usize,
@@ -25,7 +27,7 @@ pub struct VideoEncoderSpec<'a> {
 }
 
 impl CodecContext {
-    /// Opens the encoder named `name`, copying color signalling from `source`. Fails when
+    /// Opens the encoder named `name`, copying primaries and transfer from `source`. Fails when
     /// FFmpeg lacks it or, for GPU encoders, when no capable GPU answers.
     pub fn open_video_encoder(
         name: &str,
@@ -63,8 +65,12 @@ impl CodecContext {
                 num: aspect_num.max(0),
                 den: aspect_den.max(1),
             };
-            (*raw).color_range = params.color_range;
-            (*raw).colorspace = params.color_space;
+            (*raw).color_range = super::color::color_range(spec.range);
+            // The source's own tag where it means the same, e.g. PAL's BT.601.
+            (*raw).colorspace = match super::color::color_space(spec.matrix) {
+                Some(space) if source.color().matrix != spec.matrix => space,
+                _ => params.color_space,
+            };
             (*raw).color_primaries = params.color_primaries;
             (*raw).color_trc = params.color_trc;
             (*raw).chroma_sample_location = params.chroma_location;

@@ -40,7 +40,8 @@ impl PlaneLayout {
         if self.bits > 8 { 2 } else { 1 }
     }
 
-    pub(crate) fn from_format_name(name: &str) -> Option<PlaneLayout> {
+    /// The layout of an FFmpeg pixel format; `None` for one that is converted when decoded.
+    pub fn from_format_name(name: &str) -> Option<PlaneLayout> {
         let interleaved = |bits| PlaneLayout {
             bits,
             chroma_shift_x: 1,
@@ -61,9 +62,10 @@ impl PlaneLayout {
             None => (8, name),
         };
         let (chroma_shift_x, chroma_shift_y) = match rest {
-            "yuv420p" => (1, 1),
-            "yuv422p" => (1, 0),
-            "yuv444p" => (0, 0),
+            // The J formats are full range, which the frame says too.
+            "yuv420p" | "yuvj420p" => (1, 1),
+            "yuv422p" | "yuvj422p" => (1, 0),
+            "yuv444p" | "yuvj444p" => (0, 0),
             _ => return None,
         };
         Some(PlaneLayout {
@@ -145,6 +147,7 @@ mod tests {
                 .map(|l| (l.bits, l.chroma_shift_x, l.chroma_shift_y))
         };
         assert_eq!(layout("yuv420p"), Some((8, 1, 1)));
+        assert_eq!(layout("yuvj420p"), Some((8, 1, 1)));
         assert_eq!(layout("yuv422p10le"), Some((10, 1, 0)));
         assert_eq!(layout("yuv444p12le"), Some((12, 0, 0)));
         assert_eq!(layout("nv12"), Some((8, 1, 1)));

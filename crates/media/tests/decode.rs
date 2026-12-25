@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cut::{Ticks, Timebase};
+use cut::{StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEffects, AudioTarget, Demuxer, HardwareDecoding, Packet, Rotation, Speed,
     StreamDetails, StreamKind, SubtitleContent, SubtitleDecoder, ThumbnailExtractor, Transfer,
@@ -186,6 +186,29 @@ fn seeking_lands_on_the_keyframe_before_the_target() {
     assert_eq!(pts, Ticks(2_000_000));
 }
 
+/// MPEG-TS seeks by decode time and lands anywhere between keyframes on its own.
+#[test]
+#[ignore]
+fn seeking_a_transport_stream_lands_on_the_last_keyframe_before_the_target() {
+    let mut demuxer = Demuxer::open(&fixture("h264_bframes.ts")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Video).unwrap();
+    demuxer.select_streams(&[stream]);
+    let timebase = demuxer.timebase(stream).unwrap();
+    let mut packet = Packet::new().unwrap();
+    // Keyframes show at 1.48 s and every second after it.
+    for target in [
+        1_480_000, 2_470_000, 2_480_000, 3_440_000, 3_479_000, 5_400_000,
+    ] {
+        let ticks = Ticks(target).rescale(Timebase::MICROS, timebase);
+        demuxer.seek_stream(stream, ticks).unwrap();
+        assert!(demuxer.read(&mut packet).unwrap());
+        assert!(packet.is_keyframe(), "seek to {target}");
+        let pts = packet.pts().unwrap().rescale(timebase, Timebase::MICROS);
+        let expected = 480_000 + (target - 480_000) / 1_000_000 * 1_000_000;
+        assert_eq!(pts, Ticks(expected), "seek to {target}");
+    }
+}
+
 #[test]
 #[ignore]
 fn thumbnails_are_scaled_to_the_requested_width() {
@@ -193,6 +216,44 @@ fn thumbnails_are_scaled_to_the_requested_width() {
     let image = extractor.extract(Ticks(1_000_000)).unwrap().unwrap();
     assert_eq!((image.width, image.height), (160, 90));
     assert_eq!(image.pixels.len(), 160 * 90 * 4);
+}
+
+#[test]
+#[ignore]
+fn a_stream_without_timestamps_plays_at_its_frame_rate_and_starts_over() {
+    let frames = decode_video("raw.h264", SOFTWARE);
+    assert_eq!(frames.len(), 100);
+    assert!(
+        frames
+            .windows(2)
+            .all(|pair| pair[1].pts - pair[0].pts == Ticks(40_000))
+    );
+
+    let mut demuxer = Demuxer::open(&fixture("raw.h264")).unwrap();
+    let mut packet = Packet::new().unwrap();
+    while demuxer.read(&mut packet).unwrap() {}
+    demuxer.seek_stream(StreamIndex(0), Ticks(0)).unwrap();
+    assert!(demuxer.read(&mut packet).unwrap() && packet.is_keyframe());
+}
+
+#[test]
+#[ignore]
+fn an_exact_still_is_the_frame_on_screen() {
+    // 25 frames a second for four seconds.
+    let mut extractor = ThumbnailExtractor::open_full_size(&fixture("h264_bframes.mp4")).unwrap();
+    let mut at = |micros| extractor.extract_exact(Ticks(micros)).unwrap().unwrap();
+    let (frame, next) = (at(1_480_000), at(1_520_000));
+    assert_ne!(frame, next);
+    assert_eq!(
+        at(1_500_000),
+        frame,
+        "between two frames the earlier one shows"
+    );
+    assert_eq!(
+        at(60_000_000),
+        at(3_960_000),
+        "the last frame stays on screen"
+    );
 }
 
 #[test]
@@ -330,4 +391,69 @@ fn audio_timestamps_stay_in_media_time_when_resampled_or_stretched() {
             "{rate} Hz at {speed}%: ends at {last}"
         );
     }
+}
+
+/// Half a second of audio missing from the file must stay half a second when sped up.
+#[test]
+#[ignore]
+fn a_gap_in_the_audio_keeps_its_place_at_another_speed() {
+    let mut demuxer = Demuxer::open(&fixture("deep.flac")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Audio).unwrap();
+    let effects = AudioEffects {
+        speed: Speed::from_percent(200),
+        ..AudioEffects::default()
+    };
+    let target = AudioTarget::playback(48_000, 1);
+    let params = demuxer.stream_params(stream).unwrap();
+    let timebase = params.timebase();
+    let mut decoder = AudioDecoder::new(params, target, effects).unwrap();
+    let mut packet = Packet::new().unwrap();
+    let mut samples = 0;
+    loop {
+        let more = demuxer.read(&mut packet).unwrap();
+        let at = packet.pts().map(|pts| pts.display_seconds(timebase));
+        if more && at.is_some_and(|at| (1.0..1.5).contains(&at)) {
+            continue;
+        }
+        while !decoder.send(more.then_some(&packet)).unwrap() {}
+        while let Some(frame) = decoder.receive().unwrap() {
+            samples += frame.sample_count();
+        }
+        if !more {
+            break;
+        }
+    }
+    // Three seconds at twice the speed.
+    assert!((71_000..73_000).contains(&samples), "{samples}");
+}
+
+/// Some formats stamp the first packets after a seek wrongly; a muxer refuses times that
+/// go back.
+#[test]
+#[ignore]
+fn packets_stamped_before_the_last_one_are_still_written() {
+    let mut demuxer = Demuxer::open(&fixture("song.mp3")).unwrap();
+    let stream = demuxer.best_stream(StreamKind::Audio).unwrap();
+    demuxer.select_streams(&[stream]);
+    let out = std::env::temp_dir().join(format!("vibeplayer-backwards-{}.mka", std::process::id()));
+    let mut muxer = media::Muxer::create(&out).unwrap();
+    let index = muxer.add_copied_stream(&demuxer, stream).unwrap();
+    muxer.write_header().unwrap();
+    let timebase = muxer.timebase(index).unwrap();
+    let mut packet = Packet::new().unwrap();
+    for at in [100, 120, 90, 140] {
+        assert!(demuxer.read(&mut packet).unwrap());
+        let at = Ticks(at).rescale(Timebase::MILLIS, timebase);
+        packet.set_timestamps(Some(at), Some(at));
+        packet.set_stream_index(index);
+        muxer.write(&mut packet).unwrap();
+    }
+    muxer.finish().unwrap();
+    let mut written = Demuxer::open(&out).unwrap();
+    let mut count = 0;
+    while written.read(&mut packet).unwrap() {
+        count += 1;
+    }
+    let _ = std::fs::remove_file(&out);
+    assert_eq!(count, 4);
 }

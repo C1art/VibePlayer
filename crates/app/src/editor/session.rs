@@ -12,6 +12,8 @@ impl Editor {
     /// Takes up the work saved in `session`, kept to what fits this file.
     pub(super) fn restore(&mut self, session: &CutSession) {
         let turn = Rotation::from_quarter_turns(session.turn);
+        // Crops are of the turned picture, so its shape has to be known to fit them.
+        self.state.turn = turn;
         let start = self
             .to_position(session.start)
             .clamp(Ticks::ZERO, self.duration);
@@ -150,5 +152,53 @@ fn track_edit(track: &TrackSession) -> TrackEdit {
             TrackKeep::Keep
         },
         sound: if track.muted { Sound::Muted } else { Sound::On },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use cut::Crop;
+    use library::{EditorPreferences, SizeChoice};
+    use playback::AudioSelection;
+
+    use super::*;
+
+    /// The editor on a 320×180 video.
+    fn open(session: Option<&CutSession>, preferences: &EditorPreferences) -> Editor {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/h264_bframes.mp4");
+        let info = media::probe(&fixture).unwrap();
+        let context = eframe::egui::Context::default();
+        Editor::new(&info, AudioSelection::All, session, preferences, &context).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn a_crop_of_a_turned_picture_comes_back_as_it_was() {
+        let preferences = EditorPreferences::default();
+        // Turned, the picture is 180×320.
+        let crop = Crop {
+            x: 0,
+            y: 200,
+            width: 160,
+            height: 120,
+        };
+        let mut editor = open(None, &preferences);
+        editor.rotate(true);
+        editor.set_crop(Some(crop));
+        let session = editor.session(0);
+        assert_eq!(open(Some(&session), &preferences).crop(), Some(crop));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_size_carried_over_from_a_bigger_video_does_not_re_encode_a_small_one() {
+        let mut preferences = EditorPreferences::default();
+        preferences.export.size = SizeChoice::Lines(180);
+        assert!(!open(None, &preferences).reencodes_any_video());
+        preferences.export.size = SizeChoice::Lines(120);
+        assert!(open(None, &preferences).reencodes_any_video());
     }
 }

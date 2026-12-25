@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 use cut::Ticks;
 use ffmpeg_sys_next as sys;
 
-use super::{c_string, check, optional_ts, pixel_format};
+use super::{c_string, check, optional_ts};
 use crate::MediaError;
 use crate::color::ColorInfo;
 
@@ -196,6 +196,12 @@ impl Frame {
         unsafe { self.ptr.as_mut() }.pict_type = sys::AVPictureType::AV_PICTURE_TYPE_NONE;
     }
 
+    /// FFmpeg's own numbers for the matrix and range.
+    pub(super) fn raw_color(&self) -> (c_int, c_int) {
+        let raw = self.raw();
+        (raw.colorspace as c_int, raw.color_range as c_int)
+    }
+
     pub(super) fn raw_color_range(&self) -> sys::AVColorRange {
         self.raw().color_range
     }
@@ -279,7 +285,8 @@ impl Frame {
         unsafe { side.data.cast::<T>().as_ref() }
     }
 
-    /// One plane of a video frame as `(bytes, stride)`. `None` for missing planes, hardware
+    /// One plane of a video frame as `(bytes, stride)`; the last row ends with its last pixel,
+    /// not at the stride. `None` for missing planes, hardware
     /// frames, and bottom-up (negative stride) layouts.
     pub fn plane(&self, index: usize) -> Option<(&[u8], usize)> {
         let raw = self.raw();
@@ -287,9 +294,7 @@ impl Frame {
             return None;
         }
         let stride = usize::try_from(raw.linesize[index]).ok()?;
-        let format = pixel_format(raw.format)?;
-        // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
-        let descriptor = unsafe { sys::av_pix_fmt_desc_get(format).as_ref() }?;
+        let descriptor = super::format_descriptor(raw.format)?;
         let height = usize::try_from(raw.height).ok()?;
         let is_chroma = (index == 1 || index == 2) && descriptor.nb_components >= 3;
         let rows = if is_chroma {
@@ -298,9 +303,16 @@ impl Frame {
         } else {
             height
         };
-        // SAFETY: FFmpeg allocates at least `stride * rows` bytes for each plane of a frame of this
-        // format and height, alive while the frame holds its buffer references.
-        let bytes = unsafe { std::slice::from_raw_parts(raw.data[index], stride * rows) };
+        let format = super::pixel_format(raw.format)?;
+        // SAFETY: plain arithmetic on a pixel format whose descriptor exists.
+        let row =
+            unsafe { sys::av_image_get_linesize(format, raw.width, c_int::try_from(index).ok()?) };
+        let row = usize::try_from(row).ok()?.min(stride);
+        let len = stride * rows.checked_sub(1)? + row;
+        // SAFETY: every plane of a frame of this format and size has its rows `stride` bytes
+        // apart, alive while the frame holds its buffer references. The rest of the last row
+        // may not be there: a cropped picture starts partway into its buffer.
+        let bytes = unsafe { std::slice::from_raw_parts(raw.data[index], len) };
         Some((bytes, stride))
     }
 

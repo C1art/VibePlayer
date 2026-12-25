@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use cut::{StreamIndex, Ticks, Timebase};
@@ -5,18 +6,19 @@ use media::{Demuxer, Packet};
 
 use crate::ExportError;
 
-/// Probes the written file and checks it matches the plan: every stream there, about the
+/// Probes the written file and checks it matches the plan: every stream with anything in it there, about the
 /// expected length, and the video starting on a keyframe.
 pub(crate) fn verify(
     path: &Path,
-    streams: usize,
+    streams: RangeInclusive<usize>,
     video: Option<StreamIndex>,
     expected: Ticks,
 ) -> Result<Ticks, ExportError> {
     let info = media::probe(path).map_err(|error| ExportError::Verification(error.to_string()))?;
-    if info.streams.len() != streams {
+    if !streams.contains(&info.streams.len()) {
         return Err(ExportError::Verification(format!(
-            "expected {streams} streams, found {}",
+            "expected {} streams, found {}",
+            streams.end(),
             info.streams.len()
         )));
     }

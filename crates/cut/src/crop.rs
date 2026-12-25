@@ -58,7 +58,7 @@ impl Crop {
     /// The same part of a picture `height` pixels tall once it is turned a quarter clockwise.
     pub fn turned_clockwise(self, height: u32) -> Crop {
         Crop {
-            x: height.saturating_sub(self.y + self.height),
+            x: height.saturating_sub(self.y.saturating_add(self.height)),
             y: self.x,
             width: self.height,
             height: self.width,

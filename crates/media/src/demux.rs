@@ -5,9 +5,8 @@ use cut::{StreamIndex, Ticks, Timebase};
 use crate::ffi::{Discard, InputContext, Packet, StreamParams};
 use crate::{MediaError, MediaInfo, StreamKind};
 
-/// How far before a presentation time to seek in formats that seek by decode time; far more
-/// than any decoder's reordering delay.
-const DECODE_TIME_MARGIN: Ticks = Ticks(1_000_000);
+/// No picture waits longer than this between being decoded and shown.
+const LONGEST_REORDERING: Ticks = Ticks(10_000_000);
 
 /// Reads packets from a file.
 pub struct Demuxer {
@@ -69,6 +68,7 @@ impl Demuxer {
                 .as_ref()
                 .is_none_or(|streams| streams.contains(&packet.stream_index()));
             if wanted {
+                self.repair_timestamps(packet);
                 return Ok(true);
             }
         }
@@ -79,27 +79,41 @@ impl Demuxer {
         self.input.seek(None, target)
     }
 
-    /// Repositions to a keyframe of `stream` at or before `target` (a presentation time in
-    /// its own timebase): the last one, except in formats that seek by decode time, which go
-    /// back a second further to be sure not to land just after it.
-    pub fn seek_stream(&mut self, stream: StreamIndex, target: Ticks) -> Result<(), MediaError> {
-        let target = match self.timebase(stream) {
-            Some(timebase) if self.seeks_by_decode_time() => {
-                target - DECODE_TIME_MARGIN.rescale(Timebase::MICROS, timebase)
-            }
-            _ => target,
-        };
-        self.input.seek(Some(stream), target)
+    /// Whether the format's timestamps can jump partway, as in joined or edited streams.
+    pub fn timestamps_may_jump(&self) -> bool {
+        self.input.may_jump()
     }
 
-    /// MPEG-TS and program streams seek by decode time, which for a keyframe followed by
-    /// B-frames comes before its presentation time.
-    fn seeks_by_decode_time(&self) -> bool {
-        matches!(self.input.format_name().as_str(), "mpegts" | "mpeg")
+    /// Broadcast formats carry timestamps in the open, where a damaged one can say a packet
+    /// shows hours after it is decoded, and everything after it would wait.
+    fn repair_timestamps(&self, packet: &mut Packet) {
+        if !self.timestamps_may_jump() {
+            return;
+        }
+        let Some((pts, dts)) = packet.pts().zip(packet.dts()) else {
+            return;
+        };
+        let timebase = self
+            .timebase(packet.stream_index())
+            .unwrap_or(Timebase::MICROS);
+        let longest = LONGEST_REORDERING.rescale(Timebase::MICROS, timebase);
+        if pts < dts || pts - dts > longest {
+            packet.set_timestamps(Some(dts), Some(dts));
+        }
     }
 
     pub(crate) fn input(&self) -> &InputContext {
         &self.input
+    }
+
+    pub(crate) fn input_mut(&mut self) -> &mut InputContext {
+        &mut self.input
+    }
+
+    pub(crate) fn is_selected(&self, stream: StreamIndex) -> bool {
+        self.selected
+            .as_ref()
+            .is_none_or(|streams| streams.contains(&stream))
     }
 }
 

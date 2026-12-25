@@ -89,6 +89,13 @@ impl Editor {
         files
     }
 
+    /// Some file starts after the source does, or joins stretches cut apart.
+    pub(super) fn starts_later_or_joins(&self) -> bool {
+        self.stretches().iter().any(|file| {
+            file.len() > 1 || file.first().is_some_and(|first| first.start > Ticks::ZERO)
+        })
+    }
+
     /// Some file joins stretches cut apart, so its audio is re-encoded at the joins.
     pub fn joins_stretches(&self) -> bool {
         self.stretches().iter().any(|file| file.len() > 1)

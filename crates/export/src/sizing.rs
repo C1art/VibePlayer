@@ -1,6 +1,9 @@
 //! The bit rate that makes a re-encoded file come out about a given size.
 
-use cut::Ticks;
+use std::path::Path;
+
+use cut::{CutPlan, StreamIndex, Ticks, Timebase};
+use media::{Demuxer, Packet};
 
 /// The container's own bytes (indexes, headers), kept out of the budget.
 const CONTAINER_SHARE: f64 = 0.03;
@@ -15,6 +18,34 @@ pub fn video_bit_rate_for(bytes: u64, duration: Ticks, audio_bit_rate: u64) -> u
     (total as u64)
         .saturating_sub(audio_bit_rate)
         .max(MIN_VIDEO_BIT_RATE)
+}
+
+/// How much of a track is read to learn its bit rate.
+const MEASURED: Ticks = Ticks(20_000_000);
+
+/// The bit rate of `stream` over the start of `plan`, from its packets.
+pub fn measured_bit_rate(source: &Path, stream: StreamIndex, plan: &CutPlan) -> Option<u64> {
+    let mut demuxer = Demuxer::open(source).ok()?;
+    let timebase = demuxer.timebase(stream)?;
+    demuxer.select_streams(&[stream]);
+    let start = plan.start.rescale(plan.timebase, timebase);
+    demuxer.seek_stream(stream, start).ok()?;
+    let until = start + MEASURED.rescale(Timebase::MICROS, timebase);
+    let mut packet = Packet::new().ok()?;
+    let (mut bytes, mut first, mut last) = (0u64, None, start);
+    while demuxer.read(&mut packet).ok()? {
+        let Some(pts) = packet.pts() else {
+            continue;
+        };
+        if pts >= until {
+            break;
+        }
+        first.get_or_insert(pts);
+        last = last.max(pts + packet.duration());
+        bytes += packet.data().len() as u64;
+    }
+    let seconds = (last - first?).display_seconds(timebase);
+    (seconds > 0.0).then_some((bytes as f64 * 8.0 / seconds) as u64)
 }
 
 #[cfg(test)]

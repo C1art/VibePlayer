@@ -12,6 +12,13 @@ pub enum ExportError {
     /// The output would replace the file being cut.
     WouldOverwriteSource(PathBuf),
     OutputExists(PathBuf),
+    /// The format chosen has no place for the tracks.
+    Container {
+        format: String,
+        tracks: String,
+    },
+    /// The kept part has nothing in it: no sound, or no picture.
+    Empty,
     /// The written file didn't probe as planned.
     Verification(String),
     /// Smart cut isn't possible for this stream; the reason is for the user.
@@ -33,6 +40,11 @@ impl fmt::Display for ExportError {
                 )
             }
             ExportError::OutputExists(path) => write!(f, "{} already exists", path.display()),
+            ExportError::Container { format, tracks } => {
+                let format = format.to_uppercase();
+                write!(f, "{format} files can't hold {tracks}. Try MKV.")
+            }
+            ExportError::Empty => f.write_str("there is nothing in the part kept"),
             ExportError::Verification(reason) => write!(f, "the exported file is wrong: {reason}"),
             ExportError::SmartCut(reason) => write!(f, "smart cut unavailable: {reason}"),
             ExportError::Cancelled => f.write_str("export cancelled"),

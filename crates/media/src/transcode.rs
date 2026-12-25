@@ -6,10 +6,18 @@ use std::collections::VecDeque;
 use cut::{Crop, Ticks, Timebase, VideoQuality};
 
 use crate::ffi::{
-    CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams,
-    VideoEncoderSpec, pixel_format_name,
+    CodecContext, CodecParams, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams,
+    VideoEncoderSpec, picture_args,
 };
-use crate::{MediaError, RgbaImage, Rotation, VideoFrame};
+use crate::tone_map::ToneMap;
+use crate::{ColorInfo, ColorRange, Matrix, MediaError, Rotation, VideoFrame};
+
+mod encoders;
+mod gif;
+
+use encoders::{bit_rate_options, encoder_options, encoder_threads, pixel_format_for};
+use gif::GifPainter;
+pub use gif::GifStyle;
 
 /// The codec a re-encode produces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,20 +36,10 @@ impl TargetCodec {
             TargetCodec::Gif
         } else if extension.eq_ignore_ascii_case("webm") {
             TargetCodec::Vp9
-        } else if source.view().codec_name() == "hevc" || is_high_bit_depth(source) {
+        } else if source.view().codec_name() == "hevc" || source.view().is_high_bit_depth() {
             TargetCodec::Hevc
         } else {
             TargetCodec::H264
-        }
-    }
-
-    /// GPU encoders first: NVIDIA, Intel, AMD; the CPU encoder last.
-    fn encoders(self) -> &'static [&'static str] {
-        match self {
-            TargetCodec::H264 => &["h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
-            TargetCodec::Hevc => &["hevc_nvenc", "hevc_qsv", "hevc_amf", "libx265"],
-            TargetCodec::Vp9 => &["libvpx-vp9"],
-            TargetCodec::Gif => &["gif"],
         }
     }
 }
@@ -52,14 +50,6 @@ pub enum MaxSize {
     /// "720p": the shorter side, so tall phone video gets the same detail as wide video.
     ShortSide(u32),
     LongSide(u32),
-}
-
-/// How a GIF is drawn.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GifStyle {
-    pub frame_rate: u32,
-    /// From [`crate::gif_palette`].
-    pub palette: RgbaImage,
 }
 
 /// What a re-encode does to the picture and how hard it compresses.
@@ -90,8 +80,11 @@ pub struct VideoTranscoder {
     encoder: &'static str,
     pixel_format: &'static str,
     rotation: Rotation,
-    gif: Option<GifStyle>,
+    gif: Option<GifPainter>,
     crop: Option<Crop>,
+    /// What the output is tagged with.
+    matrix: Matrix,
+    range: ColorRange,
     /// Of the output picture.
     size: (u32, u32),
     timebase: Timebase,
@@ -120,7 +113,8 @@ impl VideoTranscoder {
         let gop = settings.frame_rate.map_or(60, |(num, den)| {
             i32::try_from(i64::from(num) * 2 / i64::from(den.max(1))).unwrap_or(60)
         });
-        let high_bit_depth = is_high_bit_depth(source);
+        let high_bit_depth = source.view().is_high_bit_depth();
+        let (matrix, range) = output_color(&view);
         let mut last_error = MediaError::NoEncoder(format!("{:?}", settings.codec));
         for &encoder in settings.codec.encoders() {
             let pixel_format = pixel_format_for(encoder, high_bit_depth);
@@ -139,6 +133,8 @@ impl VideoTranscoder {
                 timebase: settings.timebase,
                 frame_rate: settings.frame_rate,
                 sample_aspect_ratio,
+                matrix,
+                range,
                 gop: gop.max(1),
                 threads: encoder_threads(),
                 global_header: settings.global_header,
@@ -151,7 +147,9 @@ impl VideoTranscoder {
                         encoder,
                         pixel_format,
                         rotation,
-                        gif: settings.gif.clone(),
+                        gif: settings.gif.clone().map(GifPainter::new).transpose()?,
+                        matrix,
+                        range,
                         crop,
                         size: (width, height),
                         timebase: settings.timebase,
@@ -169,11 +167,6 @@ impl VideoTranscoder {
     /// The FFmpeg encoder in use, e.g. `h264_nvenc`.
     pub fn encoder_name(&self) -> &'static str {
         self.encoder
-    }
-
-    /// Whether the GPU encodes.
-    pub fn is_hardware(&self) -> bool {
-        !self.encoder.starts_with("lib")
     }
 
     pub(crate) fn codec_mut(&mut self) -> &mut CodecContext {
@@ -195,18 +188,19 @@ impl VideoTranscoder {
     pub fn send(&mut self, frame: Option<(&mut VideoFrame, Ticks)>) -> Result<(), MediaError> {
         match frame {
             Some((frame, pts)) => {
+                let color = frame.color;
                 let raw = frame.frame_mut();
                 raw.set_pts(Some(pts));
                 // Its duration is in the source's timebase, not `pts`'s; filters set their own.
                 raw.set_duration(Ticks::ZERO);
                 if self.filter.is_none() {
-                    self.filter = Some(self.build_filter(raw)?);
+                    self.filter = Some(self.build_filter(raw, color)?);
                 }
                 let filter = self.filter.as_mut().ok_or(MediaError::OutOfMemory)?;
                 if filter.push(Some(raw)).is_err() {
                     // The input changed shape; start a graph that fits it.
                     self.drain_filter()?;
-                    let mut filter = self.build_filter(raw)?;
+                    let mut filter = self.build_filter(raw, color)?;
                     filter.push(Some(raw))?;
                     self.filter = Some(filter);
                 }
@@ -254,26 +248,21 @@ impl VideoTranscoder {
                 self.filtered.set_duration(duration);
             }
             self.filtered.clear_picture_type();
-            encode(&mut self.codec, &mut self.pending, Some(&self.filtered))?;
+            let picture = match &mut self.gif {
+                Some(gif) => gif.paint(&self.filtered)?,
+                None => &self.filtered,
+            };
+            encode(&mut self.codec, &mut self.pending, Some(picture))?;
             self.filtered.unref();
         }
         Ok(())
     }
 
-    fn build_filter(&self, source: &Frame) -> Result<FilterGraph, MediaError> {
-        let format = pixel_format_name(source.format())
-            .ok_or_else(|| MediaError::Unsupported(format!("pixel format #{}", source.format())))?;
-        let (aspect_num, aspect_den) = match source.sample_aspect_ratio() {
-            (num, den) if num > 0 && den > 0 => (num, den),
-            _ => (1, 1),
-        };
-        let source_args = format!(
-            "video_size={}x{}:pix_fmt={format}:time_base={}/{}:pixel_aspect={aspect_num}/{aspect_den}",
-            source.width(),
-            source.height(),
-            self.timebase.num(),
-            self.timebase.den()
-        );
+    fn build_filter(
+        &mut self,
+        source: &Frame,
+        color: ColorInfo,
+    ) -> Result<FilterGraph, MediaError> {
         let mut chain = match self.rotation {
             Rotation::None => String::new(),
             Rotation::Clockwise90 => "transpose=clock,".to_owned(),
@@ -297,26 +286,51 @@ impl VideoTranscoder {
                  force_divisible_by=2,pad={width}:{height}:-1:-1:color=black,"
             ));
         }
-        let Some(gif) = &self.gif else {
-            chain.push_str(&format!("format=pix_fmts={}", self.pixel_format));
-            return FilterGraph::new(FilterMedia::Video, &source_args, &chain);
-        };
-        let palette = &gif.palette;
-        let description = format!(
-            "[in]{chain}fps={}[picture];[picture][side]paletteuse=dither=sierra2_4a",
-            gif.frame_rate.max(1)
-        );
-        let side_args = format!(
-            "video_size={}x{}:pix_fmt=rgba:time_base=1/1:pixel_aspect=1/1",
-            palette.width, palette.height
-        );
-        let mut graph = FilterGraph::with_side_input(&source_args, &side_args, &description)?;
-        let mut palette_frame = Frame::rgba(palette.width, palette.height, &palette.pixels)?;
-        palette_frame.set_pts(Some(Ticks::ZERO));
-        graph.push_side(Some(&palette_frame))?;
-        graph.push_side(None)?;
-        Ok(graph)
+        match &mut self.gif {
+            Some(gif) => {
+                let tone_map = ToneMap::for_picture(color, source.mastering_luminance());
+                chain.push_str(&gif.expect(color, tone_map));
+            }
+            None => {
+                // Left to itself FFmpeg would squeeze a full range picture into the limited one,
+                // and convert one without a matrix to BT.601.
+                let target = ColorInfo {
+                    matrix: self.matrix,
+                    range: self.range,
+                    ..color
+                };
+                chain.push_str(&format!(
+                    "scale={}:{},format=pix_fmts={}",
+                    color.scale_input(),
+                    target.scale_output(),
+                    self.pixel_format
+                ));
+            }
+        }
+        FilterGraph::new(
+            FilterMedia::Video,
+            &picture_args(source, self.timebase)?,
+            &chain,
+        )
     }
+}
+
+/// What a re-encode of `source` is tagged with. RGB becomes ordinary BT.709 video. The matrix is
+/// always named: players guess it from the size, which a crop or a smaller size changes.
+fn output_color(source: &CodecParams<'_>) -> (Matrix, ColorRange) {
+    if source.is_rgb() {
+        return (Matrix::Bt709, ColorRange::Limited);
+    }
+    let color = source.color().resolved(source.height());
+    let full_range_format = source
+        .pixel_format_name()
+        .is_some_and(|name| name.starts_with("yuvj"));
+    let range = if full_range_format {
+        ColorRange::Full
+    } else {
+        color.range
+    };
+    (color.matrix, range)
 }
 
 /// Sends a frame, or `None` to drain, setting aside packets the encoder needs taken first.
@@ -360,109 +374,6 @@ fn limited_size(width: u32, height: u32, limit: Option<MaxSize>) -> (u32, u32) {
         u32::try_from(scaled.div_ceil(2).max(1) * 2).unwrap_or(u32::MAX)
     };
     (even(width), even(height))
-}
-
-fn is_high_bit_depth(source: &StreamParams) -> bool {
-    let view = source.view();
-    view.bits_per_raw_sample().is_some_and(|bits| bits > 8)
-        || view
-            .pixel_format_name()
-            .is_some_and(|name| name.contains("10") || name.contains("12"))
-}
-
-fn pixel_format_for(encoder: &str, high_bit_depth: bool) -> &'static str {
-    if encoder == "gif" {
-        return "pal8";
-    }
-    match (encoder.starts_with("lib"), high_bit_depth) {
-        (true, false) => "yuv420p",
-        (true, true) => "yuv420p10le",
-        (false, false) => "nv12",
-        (false, true) => "p010le",
-    }
-}
-
-/// Constant-quality settings per encoder, tuned so each quality level looks alike across
-/// encoders.
-fn encoder_options(encoder: &str, quality: VideoQuality) -> Vec<(&'static str, String)> {
-    let pick = |values: [u8; 3]| {
-        let index = match quality {
-            VideoQuality::High => 0,
-            VideoQuality::Balanced => 1,
-            VideoQuality::Small => 2,
-        };
-        values[index].to_string()
-    };
-    match encoder {
-        "libx264" => vec![("preset", "medium".into()), ("crf", pick([18, 22, 27]))],
-        "libx265" => vec![
-            ("preset", "medium".into()),
-            ("crf", pick([20, 24, 29])),
-            (
-                "x265-params",
-                format!("log-level=error:pools={}", encoder_threads()),
-            ),
-        ],
-        "libvpx-vp9" => vec![
-            ("crf", pick([30, 34, 40])),
-            ("b", "0".into()),
-            ("row-mt", "1".into()),
-            ("cpu-used", "4".into()),
-        ],
-        name if name.ends_with("_nvenc") => vec![
-            ("preset", "p5".into()),
-            ("rc", "vbr".into()),
-            ("cq", pick([19, 24, 30])),
-            ("b", "0".into()),
-        ],
-        name if name.ends_with("_qsv") => vec![
-            ("preset", "medium".into()),
-            ("global_quality", pick([20, 25, 30])),
-        ],
-        name if name.ends_with("_amf") => vec![
-            ("rc", "cqp".into()),
-            ("qp_i", pick([19, 24, 30])),
-            ("qp_p", pick([21, 26, 32])),
-            ("quality", "balanced".into()),
-        ],
-        _ => Vec::new(),
-    }
-}
-
-/// Average-bit-rate settings per encoder, for a file of about a given size.
-fn bit_rate_options(encoder: &str, bit_rate: u64) -> Vec<(&'static str, String)> {
-    let mut options = vec![
-        ("b", bit_rate.to_string()),
-        ("maxrate", (bit_rate * 3 / 2).to_string()),
-        ("bufsize", (bit_rate * 2).to_string()),
-    ];
-    match encoder {
-        "libx264" => options.push(("preset", "medium".into())),
-        "libx265" => {
-            options.push(("preset", "medium".into()));
-            options.push((
-                "x265-params",
-                format!("log-level=error:pools={}", encoder_threads()),
-            ));
-        }
-        "libvpx-vp9" => {
-            options.push(("row-mt", "1".into()));
-            options.push(("cpu-used", "4".into()));
-        }
-        name if name.ends_with("_nvenc") => {
-            options.push(("preset", "p5".into()));
-            options.push(("rc", "vbr".into()));
-        }
-        name if name.ends_with("_qsv") => options.push(("preset", "medium".into())),
-        name if name.ends_with("_amf") => options.push(("rc", "vbr_peak".into())),
-        _ => {}
-    }
-    options
-}
-
-/// Half the cores, so a re-encode leaves the machine (and playback) responsive.
-fn encoder_threads() -> usize {
-    std::thread::available_parallelism().map_or(2, |cores| (cores.get() / 2).max(1))
 }
 
 #[cfg(test)]

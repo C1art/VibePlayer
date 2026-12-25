@@ -90,6 +90,9 @@ pub struct Editor {
     index: KeyframeIndex,
     /// The file has no video: the cut is on its audio, frame by frame.
     audio_only: bool,
+    is_gif: bool,
+    /// The index's keyframes on the player's timeline.
+    keyframe_positions: Vec<Ticks>,
     waveform: Option<Waveform>,
     /// Waits for the keyframe scan to be done with the disk.
     waveform_pending: bool,
@@ -194,6 +197,8 @@ impl Editor {
                 KeyframeIndex::new(info.path.clone(), primary.index, repaint.clone())
             },
             audio_only,
+            is_gif: primary.codec == "gif",
+            keyframe_positions: Vec::new(),
             waveform: None,
             waveform_pending: true,
             waveform_view: Vec::new(),
@@ -263,8 +268,8 @@ impl Editor {
     }
 
     /// Keyframe positions found so far, in player microseconds.
-    pub fn keyframe_positions(&self) -> impl Iterator<Item = Ticks> + '_ {
-        self.index.keyframes().iter().map(|&k| self.to_position(k))
+    pub fn keyframe_positions(&self) -> &[Ticks] {
+        &self.keyframe_positions
     }
 
     /// Peak loudness per equal slice of the file, while it's being computed too.
@@ -334,6 +339,10 @@ impl Editor {
         let busy = self.repaint.input(|input| input.pointer.any_down());
         self.history.observe(&self.state, busy);
         let mut changed = self.index.poll();
+        if changed {
+            let keyframes = self.index.keyframes().iter();
+            self.keyframe_positions = keyframes.map(|&k| self.to_position(k)).collect();
+        }
         // One scan at a time: on a hard disk two would make each other seek.
         if self.index.is_complete() && self.waveform_pending {
             self.waveform_pending = false;

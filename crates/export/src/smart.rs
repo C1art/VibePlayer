@@ -19,6 +19,11 @@ pub fn smart_cut_support(info: &media::MediaInfo, stream: StreamIndex) -> Result
     if video.interlaced {
         return Err("interlaced video can't be smart-cut".into());
     }
+    // Anything else is converted as it is decoded, so the start wouldn't match the rest.
+    let format = video.pixel_format.as_deref().unwrap_or_default();
+    if media::PlaneLayout::from_format_name(format).is_none() {
+        return Err("video stored as RGB or greyscale can't be smart-cut".into());
+    }
     if media::smart_cut_encoder(&stream.codec).is_none() {
         return Err(match stream.codec.as_str() {
             "h264" | "hevc" => format!(
@@ -54,7 +59,7 @@ impl SmartHead {
     pub fn new(demuxer: &Demuxer, plan: &CutPlan, until: Ticks) -> Result<SmartHead, ExportError> {
         smart_cut_support(&demuxer.info(), plan.stream).map_err(ExportError::SmartCut)?;
         let params = demuxer.stream_params(plan.stream)?;
-        let decoder = VideoDecoder::new(
+        let mut decoder = VideoDecoder::new(
             demuxer.stream_params(plan.stream)?,
             VideoOptions {
                 hardware: HardwareDecoding::Off,
@@ -63,6 +68,7 @@ impl SmartHead {
                 gpu: None,
             },
         )?;
+        decoder.aim_at(plan.range_in(Timebase::MICROS).0);
         let view = params.view();
         let (format, parameter_sets) = nal::stream_layout(&view.codec_name(), view.extradata());
         let frame_rate = demuxer

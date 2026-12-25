@@ -2,6 +2,7 @@
 
 mod audio_encoder;
 mod codec;
+mod codec_params;
 mod color;
 #[cfg(windows)]
 mod d3d11;
@@ -22,26 +23,28 @@ use ffmpeg_sys_next as sys;
 
 use crate::MediaError;
 
-pub use codec::{CodecContext, HwDevice, Received};
+pub use codec::{CodecContext, DecodedFrames, DecoderThreads, HwDevice, Received};
+pub use codec_params::CodecParams;
 #[cfg(windows)]
 pub use d3d11::{SurfacePool, adapter_index};
+pub(crate) use filter::picture_args;
 pub use filter::{FilterGraph, FilterMedia};
 pub use frame::{Frame, MasteringLuminance};
-pub use input::{CodecParams, Discard, InputContext, StreamRef};
+pub use input::{Discard, InputContext, StreamRef};
 pub use output::{ChapterSpec, OutputContext};
 pub use packet::Packet;
 pub use params::StreamParams;
 pub use subtitle::RawSubtitleRect;
 pub use video_encode::VideoEncoderSpec;
 
-/// Lowers FFmpeg's own logging (errors only in debug builds, nothing in release); problems
-/// are reported through our own types.
 /// The FFmpeg build's version string, e.g. `n8.1`.
 pub fn version() -> String {
     // SAFETY: av_version_info returns a static NUL-terminated string.
     unsafe { string_from(sys::av_version_info()) }.unwrap_or_default()
 }
 
+/// Lowers FFmpeg's own logging (errors only in debug builds, nothing in release); problems
+/// are reported through our own types.
 pub fn quiet_logging() {
     let level = if cfg!(debug_assertions) {
         sys::AV_LOG_ERROR
@@ -122,6 +125,18 @@ pub(crate) fn pixel_format_name(format: c_int) -> Option<String> {
     unsafe { string_from(sys::av_get_pix_fmt_name(format)) }
 }
 
+fn format_descriptor(format: c_int) -> Option<&'static sys::AVPixFmtDescriptor> {
+    let format = pixel_format(format)?;
+    // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
+    unsafe { sys::av_pix_fmt_desc_get(format).as_ref() }
+}
+
+/// Whether pictures in this format hold R'G'B' (or a palette of it) rather than Y'CbCr.
+pub(crate) fn is_rgb_format(format: c_int) -> bool {
+    const RGB: u64 = (sys::AV_PIX_FMT_FLAG_RGB | sys::AV_PIX_FMT_FLAG_PAL) as u64;
+    format_descriptor(format).is_some_and(|descriptor| descriptor.flags & RGB != 0)
+}
+
 /// Maps a raw format integer to the enum, only for values FFmpeg itself knows.
 fn pixel_format(format: c_int) -> Option<sys::AVPixelFormat> {
     if format < 0 || format >= sys::AVPixelFormat::AV_PIX_FMT_NB as c_int {
@@ -144,6 +159,21 @@ pub(crate) fn sample_format_name(format: c_int) -> Option<String> {
     let format = sample_format(format)?;
     // SAFETY: av_get_sample_fmt_name returns a static string or null.
     unsafe { string_from(sys::av_get_sample_fmt_name(format)) }
+}
+
+/// How many channels a layout FFmpeg describes as `description` has, e.g. 6 for `5.1(side)`.
+pub(crate) fn layout_channels(description: &str) -> Option<u16> {
+    let description = c_string(description).ok()?;
+    // SAFETY: a zeroed layout is what av_channel_layout_from_string expects to fill in; it is
+    // uninitialized after, whether or not the text was understood.
+    let channels = unsafe {
+        let mut layout: sys::AVChannelLayout = std::mem::zeroed();
+        let code = sys::av_channel_layout_from_string(&mut layout, description.as_ptr());
+        let channels = (code >= 0).then_some(layout.nb_channels);
+        sys::av_channel_layout_uninit(&mut layout);
+        channels
+    }?;
+    u16::try_from(channels).ok().filter(|&count| count > 0)
 }
 
 /// # Safety

@@ -239,13 +239,11 @@ impl Timeline<'_> {
     /// Small ticks under the track, thinned so dense keyframes don't turn into a solid bar.
     fn paint_keyframes(&self, painter: &egui::Painter, rect: Rect, x_of: &impl Fn(Ticks) -> f32) {
         let top = rect.bottom() - 11.0;
-        let mut last_x = f32::NEG_INFINITY;
-        for &keyframe in self.keyframes {
+        let mut rest = self.keyframes;
+        while let Some(&keyframe) = rest.first() {
             let x = x_of(keyframe);
-            if x - last_x < 3.0 {
-                continue;
-            }
-            last_x = x;
+            // A video of nothing but keyframes has hundreds of thousands: jump to the next shown.
+            rest = &rest[rest.partition_point(|&k| x_of(k) - x < 3.0).max(1)..];
             painter.line_segment(
                 [pos2(x, top), pos2(x, top + 7.0)],
                 Stroke::new(1.5, theme::keyframe().gamma_multiply(0.75)),

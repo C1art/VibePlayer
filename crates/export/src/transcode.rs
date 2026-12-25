@@ -52,8 +52,8 @@ impl VideoReencode {
     ) -> Result<VideoReencode, ExportError> {
         let params = demuxer.stream_params(input)?;
         let input_timebase = params.timebase();
-        let rate = match &look.gif {
-            Some(gif) => (i32::try_from(gif.frame_rate).unwrap_or(15).max(1), 1),
+        let rate = match look.gif.as_ref().and_then(|gif| gif.frame_rate) {
+            Some(rate) => (i32::try_from(rate).unwrap_or(15).max(1), 1),
             None => output_rate(frame_rate, slowest),
         };
         let settings = TranscodeSettings {
@@ -97,10 +97,9 @@ impl VideoReencode {
             deinterlace: true,
             gpu: None,
         };
-        self.decoder = Some(VideoDecoder::new(
-            demuxer.stream_params(self.input)?,
-            options,
-        )?);
+        let mut decoder = VideoDecoder::new(demuxer.stream_params(self.input)?, options)?;
+        decoder.aim_at(piece.range().0);
+        self.decoder = Some(decoder);
         Ok(())
     }
 

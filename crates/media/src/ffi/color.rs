@@ -2,6 +2,25 @@ use ffmpeg_sys_next as sys;
 
 use crate::color::{ColorInfo, ColorRange, Matrix, Primaries, Transfer};
 
+/// The matrix a stream is tagged with; `None` for one FFmpeg can't be told.
+pub(super) fn color_space(matrix: Matrix) -> Option<sys::AVColorSpace> {
+    match matrix {
+        Matrix::Bt601 => Some(sys::AVColorSpace::AVCOL_SPC_SMPTE170M),
+        Matrix::Bt709 => Some(sys::AVColorSpace::AVCOL_SPC_BT709),
+        Matrix::Bt2020 => Some(sys::AVColorSpace::AVCOL_SPC_BT2020_NCL),
+        Matrix::Rgb => Some(sys::AVColorSpace::AVCOL_SPC_RGB),
+        Matrix::Unspecified => None,
+    }
+}
+
+pub(super) fn color_range(range: ColorRange) -> sys::AVColorRange {
+    match range {
+        ColorRange::Limited => sys::AVColorRange::AVCOL_RANGE_MPEG,
+        ColorRange::Full => sys::AVColorRange::AVCOL_RANGE_JPEG,
+        ColorRange::Unspecified => sys::AVColorRange::AVCOL_RANGE_UNSPECIFIED,
+    }
+}
+
 pub(super) fn color_info(
     space: sys::AVColorSpace,
     primaries: sys::AVColorPrimaries,

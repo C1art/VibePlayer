@@ -108,7 +108,12 @@ impl OutputContext {
                 params.codec_tag = 0;
             }
             (*stream).time_base = source_stream.time_base;
-            (*stream).sample_aspect_ratio = source_stream.sample_aspect_ratio;
+            // The container's pixel shape overrides the codec's. Muxers refuse to write two that
+            // differ.
+            if source_stream.sample_aspect_ratio.num != 0 {
+                params.sample_aspect_ratio = source_stream.sample_aspect_ratio;
+            }
+            (*stream).sample_aspect_ratio = params.sample_aspect_ratio;
             (*stream).avg_frame_rate = source_stream.avg_frame_rate;
             (*stream).r_frame_rate = source_stream.r_frame_rate;
             (*stream).disposition = source_stream.disposition;
@@ -149,6 +154,17 @@ impl OutputContext {
         let Some(stream) = input.raw_stream(source) else {
             return false;
         };
+        // SAFETY: the stream is valid and format names are static strings.
+        let (is_picture, format) = unsafe {
+            (
+                (*stream).disposition & sys::AV_DISPOSITION_ATTACHED_PIC != 0,
+                super::string_from(self.output_format().name),
+            )
+        };
+        // The muxer takes cover art for MOV files, then leaves it out.
+        if is_picture && format.as_deref() == Some("mov") {
+            return false;
+        }
         // SAFETY: the stream and its parameters are valid; the output format is static.
         let answer = unsafe {
             sys::avformat_query_codec(
@@ -264,14 +280,14 @@ impl OutputContext {
 
     /// Writes the header. Negative decode timestamps (B-frames before the first shown frame)
     /// are left to the muxer, which keeps presentation starting at zero where it can.
+    /// Fails with [`MediaError::Unsupported`] when the format can't hold the streams added.
     pub fn write_header(&mut self) -> Result<(), MediaError> {
         // SAFETY: the context is valid; streams are set up; options are null.
-        unsafe {
-            check(
-                sys::avformat_write_header(self.ptr.as_ptr(), ptr::null_mut()),
-                "avformat_write_header",
-            )?;
+        let code = unsafe { sys::avformat_write_header(self.ptr.as_ptr(), ptr::null_mut()) };
+        if code == sys::AVERROR(sys::EINVAL) || code == sys::AVERROR_PATCHWELCOME {
+            return Err(MediaError::Unsupported("tracks in this format".into()));
         }
+        check(code, "avformat_write_header")?;
         self.header_written = true;
         Ok(())
     }
@@ -286,12 +302,21 @@ impl OutputContext {
         timebase(unsafe { (**raw.streams.add(stream.0)).time_base })
     }
 
+    /// Whether two packets of a stream may be decoded at the same time.
+    pub fn allows_equal_dts(&self) -> bool {
+        self.output_format().flags & sys::AVFMT_TS_NONSTRICT != 0
+    }
+
     /// Writes a packet already stamped in the output stream's timebase. The packet is left empty.
-    pub fn write_packet(&mut self, packet: &mut Packet) -> Result<(), MediaError> {
+    /// Returns `false` for one too damaged to repackage, which is left out.
+    pub fn write_packet(&mut self, packet: &mut Packet) -> Result<bool, MediaError> {
         // SAFETY: the header was written; av_interleaved_write_frame takes the packet's reference.
         let code =
             unsafe { sys::av_interleaved_write_frame(self.ptr.as_ptr(), packet.as_mut_ptr()) };
-        check(code, "av_interleaved_write_frame").map(drop)
+        if code == sys::AVERROR_INVALIDDATA {
+            return Ok(false);
+        }
+        check(code, "av_interleaved_write_frame").map(|_| true)
     }
 
     pub fn finish(mut self) -> Result<(), MediaError> {

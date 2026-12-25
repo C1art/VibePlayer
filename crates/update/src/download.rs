@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use crossbeam::channel::{self, Receiver};
+use crossbeam::channel::{self, Receiver, TryRecvError};
 
-use crate::check::{Patience, agent};
+use crate::check::{Patience, agent, stopped};
 use crate::{Asset, UpdateError};
 
 pub enum DownloadState {
@@ -51,13 +51,16 @@ impl Download {
 
     /// `Some` with the installer's path once finished.
     pub fn poll(&mut self) -> Option<Result<PathBuf, UpdateError>> {
-        while let Ok(update) = self.updates.try_recv() {
-            match update {
-                DownloadState::Receiving(received, total) => self.received = (received, total),
-                DownloadState::Finished(result) => return Some(result),
+        loop {
+            match self.updates.try_recv() {
+                Ok(DownloadState::Receiving(received, total)) => self.received = (received, total),
+                Ok(DownloadState::Finished(result)) => return Some(result),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    return Some(Err(UpdateError::Io(stopped())));
+                }
             }
         }
-        None
     }
 
     pub fn cancel(&self) {
@@ -74,7 +77,9 @@ fn fetch(
         .file_name()
         .map(PathBuf::from)
         .ok_or(UpdateError::NoInstaller)?;
-    let path = std::env::temp_dir().join(file_name);
+    let folder = std::env::temp_dir();
+    remove_old_installers(&folder);
+    let path = folder.join(file_name);
     let partial = path.with_extension("partial");
     let downloaded = download_to(&partial, asset, cancel, progress)
         .and_then(|()| std::fs::rename(&partial, &path).map_err(UpdateError::Io));
@@ -82,6 +87,28 @@ fn fetch(
         let _ = std::fs::remove_file(&partial);
     }
     downloaded.map(|()| path)
+}
+
+/// Installers of earlier updates, which nothing else cleans up: about 100 MB each.
+fn remove_old_installers(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(is_installer) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `VibePlayer-1.2.3-setup.exe`, or one half downloaded.
+fn is_installer(name: &str) -> bool {
+    name.strip_prefix("VibePlayer-")
+        .and_then(|rest| {
+            rest.strip_suffix("-setup.exe")
+                .or_else(|| rest.strip_suffix("-setup.partial"))
+        })
+        .is_some_and(|version| semver::Version::parse(version).is_ok())
 }
 
 fn download_to(
@@ -115,4 +142,22 @@ fn download_to(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_installer;
+
+    #[test]
+    fn only_our_own_installers_are_cleaned_up() {
+        assert!(is_installer("VibePlayer-0.6.3-setup.exe"));
+        assert!(is_installer("VibePlayer-0.6.3-setup.partial"));
+        for other in [
+            "VibePlayer-notes-setup.exe",
+            "VibePlayer-0.6.3.zip",
+            "setup.exe",
+        ] {
+            assert!(!is_installer(other), "{other}");
+        }
+    }
 }

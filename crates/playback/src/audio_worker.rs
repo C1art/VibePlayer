@@ -3,17 +3,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::{AudioControl, AudioOutput, Volume};
-use crossbeam::channel::{Receiver, Sender};
+use crossbeam::channel::{Receiver, RecvTimeoutError, Sender};
 use cut::{SampleRate, StreamIndex, Ticks, Timebase};
 use media::{
     AudioDecoder, AudioEdits, AudioEffects, AudioMixer, AudioTarget, Packet, StreamParams,
 };
 
 use crate::messages::{Event, PacketMessage, Shared};
-use crate::{AnchorPair, AudioAnchor, Generation};
+use crate::{AnchorPair, AudioAnchor, Generation, SEND_ATTEMPTS};
 
 /// How far ahead of the device we decode. Short, so EQ and speed changes are heard quickly.
 const QUEUE_AHEAD_MICROS: i64 = 200_000;
+/// How often a device stopped by a long pause is checked for the end of that pause, when all
+/// there is to play is already queued.
+const STOPPED_CHECK: Duration = Duration::from_millis(200);
+/// How often a running device is checked for a long pause.
+const RUNNING_CHECK: Duration = Duration::from_secs(1);
+/// Longest wait while paused with a full queue; a seek or the end of the pause cuts it short.
+const PAUSED_WAIT: Duration = Duration::from_secs(1);
 /// How often to try reopening a lost output device.
 const DEVICE_RETRY: Duration = Duration::from_secs(1);
 /// Audio starting later than this after its seek target gets silence in front of it.
@@ -119,7 +126,18 @@ fn run(setup: Setup) {
     };
     worker.refresh_edits();
     worker.set_streams(setup.params);
-    for message in setup.packets {
+    loop {
+        worker.sink.output.follow_pause();
+        let check_again = if worker.sink.output.is_stopped() {
+            STOPPED_CHECK
+        } else {
+            RUNNING_CHECK
+        };
+        let message = match setup.packets.recv_timeout(check_again) {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         if worker.sink.shared.should_quit() {
             return;
         }
@@ -203,6 +221,7 @@ impl Worker {
     fn flush(&mut self, generation: Generation, target: Ticks, exact_target: Option<Ticks>) {
         let sink = &mut self.sink;
         sink.generation = generation;
+        sink.output.start();
         sink.exact_target = exact_target;
         sink.fill_from = Some(target);
         sink.control.clear();
@@ -282,7 +301,7 @@ impl Worker {
             sound: edit.sound,
             ..AudioEffects::default()
         });
-        loop {
+        for _ in 0..SEND_ATTEMPTS {
             let accepted = decoder.send(packet).unwrap_or(true);
             while let Ok(Some(frame)) = decoder.receive() {
                 if let Some(pts) = frame.pts {
@@ -352,13 +371,13 @@ impl Sink {
                 .control
                 .frames_to_micros(self.control.queued_frames() as u64);
             if ahead.0 > QUEUE_AHEAD_MICROS {
-                thread::sleep(Duration::from_millis(5));
+                self.wait_for_device(Ticks(ahead.0 - QUEUE_AHEAD_MICROS));
                 continue;
             }
             let pushed = self.output.push(remaining);
             remaining = &remaining[pushed..];
             if pushed == 0 {
-                thread::sleep(Duration::from_millis(5));
+                self.wait_for_device(Ticks::ZERO);
             }
         }
         if let Some(current) = &mut self.anchored {
@@ -403,6 +422,20 @@ impl Sink {
 }
 
 impl Sink {
+    /// Waits for the device to play the `excess` queued too far ahead, or for a seek.
+    fn wait_for_device(&mut self, excess: Ticks) {
+        self.output.follow_pause();
+        let paused = self.control.is_paused();
+        let wait = if paused {
+            PAUSED_WAIT
+        } else {
+            Duration::from_micros(excess.0.clamp(5_000, 50_000) as u64)
+        };
+        self.shared.wait(wait, || {
+            self.shared.is_stale(self.generation) || self.control.is_paused() != paused
+        });
+    }
+
     /// Lets `wall` microseconds of playing time pass, as a device would: paused time doesn't
     /// count. Wakes early for a seek.
     fn wait_out(&self, wall: Ticks) {

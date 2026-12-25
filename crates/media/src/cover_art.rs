@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use cut::Timebase;
+
 use crate::ffi::{
-    CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, pixel_format_name,
+    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, Packet, Received, picture_args,
 };
 use crate::{Demuxer, MediaError, RgbaImage, StreamDetails};
 
@@ -22,7 +24,7 @@ pub fn cover_art(path: &Path, max_size: u32) -> Result<Option<RgbaImage>, MediaE
         return Ok(None);
     };
     demuxer.select_streams(&[stream]);
-    let mut codec = CodecContext::decoder(&demuxer.stream_params(stream)?, None)?;
+    let mut codec = CodecContext::decoder(&demuxer.stream_params(stream)?, DecoderThreads::One)?;
     let mut packet = Packet::new()?;
     let mut frame = Frame::new()?;
     // The picture is a single packet, handed out first; a damaged file that lacks it isn't
@@ -56,16 +58,13 @@ fn fitted_size(width: u32, height: u32, max_size: u32) -> (u32, u32) {
 }
 
 fn scale(frame: &Frame, max_size: u32) -> Result<RgbaImage, MediaError> {
-    let format = pixel_format_name(frame.format())
-        .ok_or_else(|| MediaError::Unsupported("cover art pixel format".into()))?;
-    let args = format!(
-        "video_size={}x{}:pix_fmt={format}:time_base=1/1:pixel_aspect=1/1",
-        frame.width(),
-        frame.height()
-    );
     let (width, height) = fitted_size(frame.width(), frame.height(), max_size);
     let description = format!("scale={width}:{height}:flags=bicubic,format=rgba");
-    let mut graph = FilterGraph::new(FilterMedia::Video, &args, &description)?;
+    let mut graph = FilterGraph::new(
+        FilterMedia::Video,
+        &picture_args(frame, Timebase::MICROS)?,
+        &description,
+    )?;
     graph.push(Some(frame))?;
     let mut scaled = Frame::new()?;
     if graph.pull(&mut scaled)? != Received::Output {
@@ -73,21 +72,7 @@ fn scale(frame: &Frame, max_size: u32) -> Result<RgbaImage, MediaError> {
             "cover art filter produced nothing".into(),
         ));
     }
-    let (bytes, stride) = scaled
-        .plane(0)
-        .ok_or_else(|| MediaError::Unsupported("cover art plane".into()))?;
-    let row = scaled.width() as usize * 4;
-    let pixels = bytes
-        .chunks(stride)
-        .take(scaled.height() as usize)
-        .flat_map(|line| &line[..row.min(line.len())])
-        .copied()
-        .collect();
-    Ok(RgbaImage {
-        width: scaled.width(),
-        height: scaled.height(),
-        pixels,
-    })
+    crate::still::rgba_image(&scaled)
 }
 
 #[cfg(test)]

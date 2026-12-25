@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use crossbeam::channel::{self, Receiver};
+use crossbeam::channel::{self, Receiver, TryRecvError};
 use cut::{Crop, CutPlan, StreamIndex, Ticks, VideoQuality};
 
 use media::{AudioEdits, Rotation, Speed, StreamInfo};
@@ -34,6 +34,7 @@ pub struct ExportRequest {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputOptions {
     pub kind: OutputKind,
+    pub picture: PictureHandling,
     /// On top of the source's own turn. Copied video is only tagged with it.
     pub turn: Rotation,
     pub size: SizeLimit,
@@ -43,6 +44,15 @@ pub struct OutputOptions {
     pub metadata: MetadataKeep,
     pub subtitles: SubtitleKeep,
     pub audio_format: AudioFormat,
+}
+
+/// What happens to the video when nothing done to it needs a re-encode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureHandling {
+    #[default]
+    Copy,
+    /// For video whose packets can't stand in a cut or another file, such as a GIF's.
+    Reencode,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,7 +101,9 @@ pub enum SubtitleKeep {
 impl OutputOptions {
     /// Whether the whole video is re-encoded whatever the pieces do.
     pub fn reencodes_video(&self) -> bool {
-        self.size != SizeLimit::Original || matches!(self.kind, OutputKind::Gif { .. })
+        self.size != SizeLimit::Original
+            || self.picture == PictureHandling::Reencode
+            || matches!(self.kind, OutputKind::Gif { .. })
     }
 
     /// The encoder `source` is re-encoded with, when a format is chosen.
@@ -244,13 +256,17 @@ impl ExportJob {
 
     /// The latest progress, or the result once finished.
     pub fn poll(&mut self) -> Option<Result<ExportResult, ExportError>> {
-        while let Ok(update) = self.progress.try_recv() {
-            match update {
-                Progress::Working(fraction) => self.fraction = fraction,
-                Progress::Done(result) => return Some(result),
+        loop {
+            match self.progress.try_recv() {
+                Ok(Progress::Working(fraction)) => self.fraction = fraction,
+                Ok(Progress::Done(result)) => return Some(result),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    let stopped = std::io::Error::other("the export stopped unexpectedly");
+                    return Some(Err(ExportError::Io(stopped)));
+                }
             }
         }
-        None
     }
 
     pub fn fraction(&self) -> f32 {
@@ -346,7 +362,12 @@ fn write(
 ) -> Result<ExportResult, ExportError> {
     let temp = temp_path(output);
     let result = remux(request, &temp, segments, cancel, progress).and_then(|remuxed| {
-        let duration = verify(&temp, remuxed.streams, remuxed.video, remuxed.duration)?;
+        let duration = verify(
+            &temp,
+            remuxed.streams_with_packets..=remuxed.streams,
+            remuxed.video,
+            remuxed.duration,
+        )?;
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }

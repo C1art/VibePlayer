@@ -131,13 +131,14 @@ fn scan(
     let mut packet = Packet::new()?;
     let mut last_report = Instant::now();
     loop {
-        let more = demuxer.read(&mut packet)?;
+        // What came before an unreadable part is still worth showing.
+        let more = demuxer.read(&mut packet).unwrap_or(false);
         for (stream, decoder, peaks) in &mut tracks {
             if more && packet.stream_index() != *stream {
                 continue;
             }
-            decoder.send(more.then_some(&packet))?;
-            while let Some(frame) = decoder.receive()? {
+            let _ = decoder.send(more.then_some(&packet));
+            while let Ok(Some(frame)) = decoder.receive() {
                 if let Some(pts) = frame.pts {
                     peaks.add(pts - origin, frame.samples());
                 }

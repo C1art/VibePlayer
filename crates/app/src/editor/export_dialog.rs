@@ -157,25 +157,24 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         |index| editor.choices.container = containers[index],
     );
     // Only sizes smaller than the picture: nothing is scaled up.
-    let short_side = editor
-        .frame_size()
-        .map_or(u32::MAX, |(width, height)| width.min(height));
     let mut sizes = vec![(SizeChoice::Original, "Original".to_owned())];
     for lines in [1080, 720, 480] {
-        if lines < short_side {
+        if editor.is_smaller(lines) {
             sizes.push((SizeChoice::Lines(lines), format!("{lines}p")));
         }
     }
-    sizes.push((SizeChoice::FileSize, "Fit a file size".to_owned()));
+    if !editor.writes_gif() {
+        sizes.push((SizeChoice::FileSize, "Fit a file size".to_owned()));
+    }
     let labels: Vec<&str> = sizes.iter().map(|(_, label)| label.as_str()).collect();
     let picked = sizes
         .iter()
-        .position(|(size, _)| *size == editor.choices.size)
-        .or(Some(0));
+        .position(|(size, _)| *size == editor.size_choice());
     changed |= pick(ui, "Size", &labels, picked, |index| {
         editor.choices.size = sizes[index].0;
     });
-    if editor.choices.size == SizeChoice::FileSize {
+    let fits_file_size = editor.size_choice() == SizeChoice::FileSize;
+    if fits_file_size {
         ui.horizontal(|ui| {
             ui.add_space(LABEL_WIDTH + 8.0);
             ui.label("Under");
@@ -189,7 +188,7 @@ fn video(ui: &mut egui::Ui, editor: &mut Editor) -> bool {
         });
     }
     let reencoded = editor.reencodes_any_video();
-    if reencoded && editor.choices.size != SizeChoice::FileSize {
+    if reencoded && !fits_file_size && !editor.writes_gif() {
         let picked = VideoQuality::ALL
             .iter()
             .position(|&quality| quality == editor.quality);

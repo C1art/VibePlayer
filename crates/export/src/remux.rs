@@ -1,6 +1,7 @@
 //! Writes the kept pieces of the source, back to back, into one file: streams copied where
 //! they can be, audio re-encoded where edits or joins need it.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,7 +45,10 @@ pub(crate) enum Output {
 
 pub(crate) struct Remuxed {
     pub reencoded_frames: usize,
+    /// The streams set up in the file, and how many of them got any packets: a track with
+    /// nothing in the cut (no cue, or audio that starts later) may be left out by the format.
     pub streams: usize,
+    pub streams_with_packets: usize,
     pub reencoded_audio: bool,
     /// The cut-on stream in the output, when it is video.
     pub video: Option<StreamIndex>,
@@ -107,12 +111,34 @@ pub(crate) fn remux(
     let mut left_out_subtitles = 0;
     let merged_inputs = MergedAudio::inputs(&info, audio);
     let mut merged: Option<MergedAudio> = None;
+    // Measuring reads as much of the source as a copy does; next to a video re-encode it is quick.
+    let measuring = match options.loudness {
+        LoudnessChange::Normalize if transcoded => 0.1,
+        LoudnessChange::Normalize => 0.5,
+        _ => 0.0,
+    };
+    let tracks = (info.streams_of(StreamKind::Audio))
+        .filter(|stream| wanted(stream, first.stream, audio, options))
+        .count();
+    let measured = Cell::new(0);
     let gain = |stream: StreamIndex| -> Result<Decibels, ExportError> {
-        if options.loudness == LoudnessChange::Normalize {
-            normalizing_gain(source, stream, segments, cancel)
-        } else {
-            Ok(Decibels(0))
+        if options.loudness != LoudnessChange::Normalize {
+            return Ok(Decibels(0));
         }
+        let before = measured.replace(measured.get() + 1) as f32;
+        normalizing_gain(source, stream, segments, cancel, &|fraction| {
+            progress(measuring * (before + fraction) / tracks.max(1) as f32);
+        })
+    };
+    let reencodes = |stream: &StreamInfo| {
+        joined
+            || speed_changed
+            || options.reencodes_audio()
+            || options.converts_audio(&stream.codec)
+            || segments
+                .iter()
+                .any(|segment| segment.changes_level(stream.index))
+            || rewritten_losslessly(&info, stream)
     };
     for stream in &info.streams {
         let Some(input_timebase) = stream.timebase else {
@@ -127,8 +153,8 @@ pub(crate) fn remux(
                 turn: options.turn,
                 max_size: max_size(options),
                 quality: request.quality,
-                bit_rate: target_bit_rate(&info, audio, options, segments),
-                gif: gif_style(source, &demuxer, segments, options)?,
+                bit_rate: target_bit_rate(source, &info, audio, options, segments, reencodes),
+                gif: gif_style(source, &demuxer, segments, options, extension)?,
             };
             let reencode = VideoReencode::open(
                 &demuxer,
@@ -168,16 +194,7 @@ pub(crate) fn remux(
                 slot,
                 input_timebase,
             })
-        } else if stream.kind == StreamKind::Audio
-            && (joined
-                || speed_changed
-                || options.reencodes_audio()
-                || options.converts_audio(&stream.codec)
-                || segments
-                    .iter()
-                    .any(|segment| segment.changes_level(stream.index))
-                || rewritten_losslessly(&info, stream))
-        {
+        } else if stream.kind == StreamKind::Audio && reencodes(stream) {
             reencoded_audio = true;
             let mut reencode = Reencode::open(
                 &demuxer,
@@ -238,7 +255,13 @@ pub(crate) fn remux(
             .collect();
         muxer.set_chapters(&timeline::chapters(&info.chapters, &timed))?;
     }
-    muxer.write_header()?;
+    muxer.write_header().map_err(|error| match error {
+        media::MediaError::Unsupported(_) if extension != "mkv" => ExportError::Container {
+            format: extension.to_owned(),
+            tracks: describe_tracks(&info, &outputs),
+        },
+        other => other.into(),
+    })?;
     for output in outputs.iter_mut().flatten() {
         match output {
             Output::Copy {
@@ -320,7 +343,8 @@ pub(crate) fn remux(
             levels: &segment.levels,
         };
         let report = |fraction: f32| {
-            progress(((done.0 as f64 + f64::from(fraction) * duration.0 as f64) / total) as f32);
+            let written = (done.0 as f64 + f64::from(fraction) * duration.0 as f64) / total;
+            progress(measuring + (1.0 - measuring) * written as f32);
         };
         writer.write_piece(&piece, number + 1 < pieces.len(), &report)?;
         done = done + *duration;
@@ -328,6 +352,10 @@ pub(crate) fn remux(
     }
     let reencoded_frames = writer.reencoded_frames();
     let muxer = writer.finish()?;
+    let streams_with_packets = muxer.streams_with_packets();
+    if streams_with_packets == 0 {
+        return Err(ExportError::Empty);
+    }
     // Stopping here keeps a cancel from being outlasted by the trailer and verification.
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
@@ -337,12 +365,37 @@ pub(crate) fn remux(
     Ok(Remuxed {
         reencoded_frames,
         streams,
+        streams_with_packets,
         reencoded_audio,
         video,
         duration: offset,
         video_encoder: transcode.map(|(_, name)| name),
         left_out_subtitles,
     })
+}
+
+/// What the output holds, e.g. `VP9 video and OPUS audio`.
+fn describe_tracks(info: &media::MediaInfo, outputs: &[Option<Output>]) -> String {
+    let mut tracks: Vec<String> = info
+        .streams
+        .iter()
+        .zip(outputs)
+        .filter_map(|(stream, output)| match (output.as_ref()?, stream.kind) {
+            (Output::Transcode(_), _) => Some("re-encoded video".to_owned()),
+            (Output::Copy { .. }, StreamKind::Video) => {
+                Some(format!("{} video", stream.codec.to_uppercase()))
+            }
+            (Output::Copy { .. }, StreamKind::Audio) => {
+                Some(format!("{} audio", stream.codec.to_uppercase()))
+            }
+            _ => None,
+        })
+        .collect();
+    tracks.dedup();
+    if tracks.is_empty() {
+        return "these tracks".to_owned();
+    }
+    tracks.join(" and ")
 }
 
 fn subtitle_outputs(streams: &[StreamInfo], outputs: &[Option<Output>]) -> Vec<SubtitleOutput> {

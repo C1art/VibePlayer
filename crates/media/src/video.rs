@@ -5,19 +5,24 @@ use std::mem;
 
 use cut::{Ticks, Timebase};
 
+use crate::approach::Approach;
 use crate::ffi::{
-    CodecContext, FilterGraph, FilterMedia, Frame, HwDevice, Packet, Received, StreamParams,
-    pixel_format_name,
+    CodecContext, DecodedFrames, DecoderThreads, FilterGraph, FilterMedia, Frame, HwDevice, Packet,
+    Received, StreamParams, is_rgb_format, picture_args, pixel_format_name,
 };
 use crate::gpu::GpuPicture;
 use crate::replay::ReplayBuffer;
 use crate::video_frame::{HardwareDecoding, PlaneLayout, VideoFrame, VideoOptions};
-use crate::{ColorInfo, ColorRange, Matrix, MediaError, Primaries, Rotation};
+use crate::{ColorInfo, ColorRange, Matrix, MediaError, Rotation};
 
 // NV12 and P010 are what hardware decoders download as; listing them avoids a CPU conversion.
-const EIGHT_BIT_FORMATS: &str = "nv12|yuv420p|yuv422p|yuv444p";
-const HIGH_BIT_FORMATS: &str = "nv12|p010le|yuv420p|yuv422p|yuv444p|yuv420p10le|yuv422p10le|\
+const EIGHT_BIT_FORMATS: &str = "nv12|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|yuvj444p";
+const HIGH_BIT_FORMATS: &str = "nv12|p010le|yuv420p|yuv422p|yuv444p|yuvj420p|yuvj422p|yuvj444p|\
+yuv420p10le|yuv422p10le|\
 yuv444p10le|yuv420p12le|yuv422p12le|yuv444p12le";
+
+/// 25 frames a second, for a stream that says nothing at all about time.
+const DEFAULT_FRAME_STEP: Ticks = Ticks(40_000);
 
 struct ActiveFilter {
     graph: FilterGraph,
@@ -53,6 +58,10 @@ pub struct VideoDecoder {
     replay: ReplayBuffer,
     /// The last frame given out, in stream ticks.
     last_output: Option<Ticks>,
+    /// How long the last frame that said so lasts, in stream ticks.
+    frame_step: Ticks,
+    /// The way to a seek's target.
+    approach: Option<Approach>,
     /// After a fallback replays the GOP: frames up to here were given out already.
     skip_through: Option<Ticks>,
     /// The end of the stream was sent, so a decoder taking over must be drained too.
@@ -65,6 +74,7 @@ impl VideoDecoder {
     pub fn new(params: StreamParams, options: VideoOptions) -> Result<VideoDecoder, MediaError> {
         let codec = open_codec(&params, options)?;
         let view = params.view();
+        let timebase = params.timebase();
         Ok(VideoDecoder {
             stream_color: view.color(),
             stream_interlaced: view.is_interlaced(),
@@ -83,6 +93,8 @@ impl VideoDecoder {
             #[cfg(windows)]
             sharing: shared::Sharing::default(),
             last_output: None,
+            approach: None,
+            frame_step: DEFAULT_FRAME_STEP.rescale(Timebase::MICROS, timebase),
             end_sent: false,
             skip_through: None,
         })
@@ -97,12 +109,34 @@ impl VideoDecoder {
         self.skipped
     }
 
+    /// After a flush: only the frame shown at `target` (absolute microseconds) and those after
+    /// it are wanted. Others may be left out where that saves work.
+    pub fn aim_at(&mut self, target: Ticks) {
+        // The deinterlacer looks at the frames on either side of each.
+        if !self.stream_interlaced {
+            self.approach = Some(Approach::new(target));
+        }
+    }
+
     /// Feeds a packet, or `None` at the end of the stream. Returns `false` when frames must be
     /// received first; send the same packet again afterwards. Bad packets are skipped.
     pub fn send(&mut self, packet: Option<&Packet>) -> Result<bool, MediaError> {
         let hardware = self.codec.is_hardware();
+        let timebase = self.params.timebase();
+        let passes = (self.approach.as_mut().zip(packet))
+            .is_some_and(|(approach, packet)| approach.passes(packet.pts(), timebase));
+        let frames = if passes {
+            DecodedFrames::ReferencesOnly
+        } else {
+            DecodedFrames::All
+        };
+        let before = self.codec.set_decoded_frames(frames);
         match self.codec.send_packet(packet) {
             Ok(accepted) => {
+                if !accepted {
+                    // The packet before this one is still waiting to be decoded.
+                    self.codec.set_decoded_frames(before);
+                }
                 if accepted && packet.is_none() {
                     self.end_sent = true;
                 }
@@ -186,11 +220,20 @@ impl VideoDecoder {
     /// Forgets buffered frames, e.g. after a seek.
     pub fn flush(&mut self) {
         self.codec.flush();
-        self.filter = None;
+        // A graph that only hands pictures on has nothing to forget; making one takes longer
+        // than many a seek.
+        self.filter = self.filter.take().filter(|_| !self.filter_drained);
+        if let Some(filter) = &mut self.filter
+            && (filter.key.deinterlace
+                || !matches!(filter.graph.pull(&mut self.filtered), Ok(Received::Again)))
+        {
+            self.filter = None;
+        }
         self.retiring = None;
         self.filter_drained = false;
         self.replay.clear();
         self.last_output = None;
+        self.approach = None;
         self.skip_through = None;
         self.end_sent = false;
     }
@@ -302,16 +345,38 @@ impl VideoDecoder {
         layout: PlaneLayout,
         gpu: Option<GpuPicture>,
     ) -> Option<VideoFrame> {
-        let pts = frame.filtered_pts().unwrap_or(Ticks::ZERO);
-        let stream_pts = pts.rescale(timebase, self.params.timebase());
+        let stream_timebase = self.params.timebase();
+        let step = match frame.duration().rescale(timebase, stream_timebase) {
+            Ticks(0) => self.frame_step,
+            duration => duration,
+        };
+        // Raw streams have no timestamps, and the last frames of AVI and MPEG files lose
+        // theirs: those follow on from the frame before.
+        let (stream_pts, pts) = match (frame.filtered_pts(), self.last_output) {
+            (Some(pts), _) => (
+                pts.rescale(timebase, stream_timebase),
+                pts.rescale(timebase, Timebase::MICROS),
+            ),
+            (None, last) => {
+                let pts = last.map_or(Ticks::ZERO, |last| last + step);
+                (pts, pts.rescale(stream_timebase, Timebase::MICROS))
+            }
+        };
+        self.frame_step = step;
         if self.skip_through.is_some_and(|shown| stream_pts <= shown) {
             return None;
         }
         self.skip_through = None;
         self.last_output = Some(stream_pts);
-        let color = merge_color(frame.color(), self.stream_color).resolved(frame.height());
+        let mut color = frame.color().or(self.stream_color).resolved(frame.height());
+        let was_rgb = (self.filter.as_ref()).is_some_and(|f| is_rgb_format(f.key.format));
+        if was_rgb || color.matrix == Matrix::Rgb {
+            // `build_filter` had it converted; the stream's own tag, if any, no longer holds.
+            color.matrix = Matrix::Bt709;
+            color.range = ColorRange::Full;
+        }
         Some(VideoFrame {
-            pts: pts.rescale(timebase, Timebase::MICROS),
+            pts,
             stream_pts,
             duration: frame.duration().rescale(timebase, Timebase::MICROS),
             layout,
@@ -344,14 +409,14 @@ fn open_codec(params: &StreamParams, options: VideoOptions) -> Result<CodecConte
         for &device in HwDevice::preferred() {
             // The index is DXGI's; DXVA2 numbers its adapters differently.
             let adapter = adapter.filter(|_| device == HwDevice::D3d11va);
-            if let Ok(codec) = CodecContext::decoder_on(params, Some(device), adapter)
+            if let Ok(codec) = CodecContext::decoder_on(params, device, adapter)
                 && codec.is_hardware()
             {
                 return Ok(codec);
             }
         }
     }
-    CodecContext::decoder(params, None)
+    CodecContext::decoder(params, DecoderThreads::Frames)
 }
 
 fn build_filter(
@@ -360,19 +425,6 @@ fn build_filter(
     timebase: Timebase,
     high_bit_depth: bool,
 ) -> Result<ActiveFilter, MediaError> {
-    let format = pixel_format_name(key.format)
-        .ok_or_else(|| MediaError::Unsupported(format!("pixel format #{}", key.format)))?;
-    let (aspect_num, aspect_den) = match source.sample_aspect_ratio() {
-        (num, den) if num > 0 && den > 0 => (num, den),
-        _ => (1, 1),
-    };
-    let source_args = format!(
-        "video_size={}x{}:pix_fmt={format}:time_base={}/{}:pixel_aspect={aspect_num}/{aspect_den}",
-        key.width,
-        key.height,
-        timebase.num(),
-        timebase.den()
-    );
     let formats = if high_bit_depth {
         HIGH_BIT_FORMATS
     } else {
@@ -383,39 +435,24 @@ fn build_filter(
     } else {
         ""
     };
-    let graph = FilterGraph::new(
-        FilterMedia::Video,
-        &source_args,
-        &format!("{deinterlace}format=pix_fmts={formats}"),
-    )?;
+    // Left to itself FFmpeg would convert to BT.601 without saying so.
+    let from_rgb = if is_rgb_format(key.format) {
+        "scale=out_color_matrix=bt709:out_range=full:flags=accurate_rnd+full_chroma_inp,"
+    } else {
+        ""
+    };
+    let args = picture_args(source, timebase)?;
+    let description = format!("{deinterlace}{from_rgb}format=pix_fmts={formats}");
+    let unchanged =
+        pixel_format_name(key.format).is_some_and(|name| formats.split('|').any(|f| f == name));
+    let graph = if unchanged && !key.deinterlace {
+        FilterGraph::passing_through(&args, &description)?
+    } else {
+        FilterGraph::new(FilterMedia::Video, &args, &description)?
+    };
     Ok(ActiveFilter {
         output_timebase: graph.sink_timebase().unwrap_or(timebase),
         graph,
         key,
     })
-}
-
-fn merge_color(frame: ColorInfo, stream: ColorInfo) -> ColorInfo {
-    ColorInfo {
-        matrix: if frame.matrix == Matrix::Unspecified {
-            stream.matrix
-        } else {
-            frame.matrix
-        },
-        primaries: if frame.primaries == Primaries::Unspecified {
-            stream.primaries
-        } else {
-            frame.primaries
-        },
-        transfer: if frame.transfer == crate::Transfer::Sdr {
-            stream.transfer
-        } else {
-            frame.transfer
-        },
-        range: if frame.range == ColorRange::Unspecified {
-            stream.range
-        } else {
-            frame.range
-        },
-    }
 }

@@ -1,7 +1,9 @@
 //! Whole-export options: output kind, turn, size, audio shift, loudness, metadata,
 //! subtitles and audio format. Run with `cargo test -p export -- --ignored`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use cut::{CutPlan, StreamIndex, Ticks, Timebase, TrimRequest, VideoQuality};
@@ -14,19 +16,7 @@ use media::{
     StreamKind,
 };
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(name)
-}
-
-fn output(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibeplayer-options-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
-}
+use common::{fixture, output};
 
 /// A lossless plan of `kind`'s best stream from `start` to `end` seconds.
 fn plan(source: &Path, kind: StreamKind, start: f64, end: f64) -> CutPlan {
@@ -319,6 +309,30 @@ fn a_file_size_target_lands_near_it() {
     let size = std::fs::metadata(&out).unwrap().len();
     assert!(
         size > target / 2 && size < target * 5 / 4,
+        "{size} bytes for a {target} byte target"
+    );
+}
+
+/// Matroska doesn't give its tracks' bit rates; guessing them left much of the size unused.
+#[test]
+#[ignore = "needs FFmpeg with libx264"]
+fn a_file_size_target_counts_copied_audio_as_big_as_it_is() {
+    let source = fixture("multi_audio.mkv");
+    let out = output("sized.mkv");
+    let target = 250_000;
+    let options = OutputOptions {
+        size: SizeLimit::FileSize(target),
+        ..OutputOptions::default()
+    };
+    export(
+        &source,
+        &out,
+        plan(&source, StreamKind::Video, 0.1, 4.0),
+        options,
+    );
+    let size = std::fs::metadata(&out).unwrap().len();
+    assert!(
+        size > target * 3 / 4 && size < target * 5 / 4,
         "{size} bytes for a {target} byte target"
     );
 }

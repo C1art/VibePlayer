@@ -4,6 +4,7 @@
 mod error;
 mod export_choices;
 mod history;
+mod lenient;
 pub mod log;
 mod saver;
 mod settings;

@@ -1,6 +1,8 @@
 //! Smart cuts of `tests/fixtures/`, decoded back and compared with the source frame by frame.
 //! Needs FFmpeg with libx264 and libx265. Run with `cargo test -p export -- --ignored`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -8,19 +10,7 @@ use cut::{Ticks, Timebase, TrimRequest};
 use export::{ExportRequest, ExportResult};
 use media::{Demuxer, HardwareDecoding, Packet, StreamKind, VideoDecoder, VideoOptions};
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(name)
-}
-
-fn output(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibeplayer-smart-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
-}
+use common::{fixture, output};
 
 /// Decoded frames as (seconds from the file start, luma plane) in display order.
 fn frames(path: &Path) -> (Vec<(f64, Vec<u8>)>, u64) {

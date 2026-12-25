@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crossbeam::channel::Receiver;
+use crossbeam::channel::{Receiver, TryRecvError};
 
 use crate::actions::Action;
 
@@ -25,7 +25,11 @@ pub struct PendingDialog {
 impl PendingDialog {
     /// `Some(choice)` once the dialog closed; the choice is `None` if cancelled.
     pub fn poll(&self) -> Option<Option<PathBuf>> {
-        self.result.try_recv().ok()
+        match self.result.try_recv() {
+            Ok(choice) => Some(choice),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }
     }
 }
 
@@ -236,14 +240,36 @@ pub fn window_placement(
     }
 }
 
+/// What playback keeps from switching itself off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StayAwake {
+    #[default]
+    No,
+    /// The computer: sound alone is playing.
+    System,
+    /// The computer and its screen.
+    Display,
+}
+
+/// Call from the UI thread when `wanted` changes.
+pub fn stay_awake(wanted: StayAwake) {
+    #[cfg(windows)]
+    windows::stay_awake(wanted);
+    #[cfg(not(windows))]
+    let _ = wanted;
+}
+
 /// Opens the file manager with `path` selected. Never blocks.
 pub fn show_in_folder(path: &std::path::Path) {
     #[cfg(windows)]
     {
-        let mut argument = std::ffi::OsString::from("/select,");
+        use std::os::windows::process::CommandExt;
+        // Explorer wants only the path quoted, not the whole argument; it can't hold quotes.
+        let mut argument = std::ffi::OsString::from("/select,\"");
         argument.push(path);
+        argument.push("\"");
         let _ = std::process::Command::new("explorer.exe")
-            .arg(argument)
+            .raw_arg(argument)
             .spawn();
     }
     #[cfg(not(windows))]

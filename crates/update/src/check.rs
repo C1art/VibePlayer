@@ -1,7 +1,7 @@
 use std::thread;
 use std::time::Duration;
 
-use crossbeam::channel::{self, Receiver};
+use crossbeam::channel::{self, Receiver, TryRecvError};
 
 use crate::{REPOSITORY, Release, UpdateError};
 
@@ -65,6 +65,15 @@ impl UpdateCheck {
 
     /// `Some` once the check finished.
     pub fn poll(&self) -> Option<Result<Release, UpdateError>> {
-        self.result.try_recv().ok()
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(UpdateError::Io(stopped()))),
+        }
     }
+}
+
+/// For a worker that ended without a result.
+pub(crate) fn stopped() -> std::io::Error {
+    std::io::Error::other("the worker stopped unexpectedly")
 }

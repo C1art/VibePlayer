@@ -3,8 +3,10 @@ use std::mem;
 
 use cut::{Ticks, Timebase};
 
-use crate::ffi::{CodecContext, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams};
-use crate::{MediaError, Sound};
+use crate::ffi::{
+    CodecContext, DecoderThreads, FilterGraph, FilterMedia, Frame, Packet, Received, StreamParams,
+};
+use crate::{AudioTarget, MediaError, Sound};
 
 /// Playback speed as a percentage; 100 is normal speed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -150,60 +152,6 @@ impl Default for AudioEffects {
     }
 }
 
-/// Layouts for common device channel counts, in the speaker order Windows uses for them.
-const PLAYBACK_LAYOUTS: [(u16, &str); 9] = [
-    (1, "mono"),
-    (2, "stereo"),
-    (3, "2.1"),
-    (4, "quad"),
-    (5, "5.0(side)"),
-    (6, "5.1"),
-    (7, "6.1"),
-    (8, "7.1"),
-    (12, "7.1.4"),
-];
-
-/// The sample format, rate and channel layout audio must come out in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AudioTarget {
-    /// FFmpeg sample format name, e.g. `flt` for interleaved `f32`.
-    pub sample_format: String,
-    pub sample_rate: u32,
-    /// FFmpeg channel layout description, e.g. `stereo` or `5.1`.
-    pub layout: String,
-    /// Exact samples per frame, for encoders that require it.
-    pub frame_size: Option<u32>,
-}
-
-impl AudioTarget {
-    /// Interleaved `f32` for an output device with `channels` channels.
-    pub fn playback(sample_rate: u32, channels: u16) -> AudioTarget {
-        // The device reads exactly `channels` samples per frame, so the layout must match.
-        let layout = PLAYBACK_LAYOUTS
-            .iter()
-            .find(|(count, _)| *count == channels)
-            .map_or_else(
-                || format!("{}c", channels.max(1)),
-                |(_, name)| (*name).into(),
-            );
-        AudioTarget {
-            sample_format: "flt".into(),
-            sample_rate,
-            layout,
-            frame_size: None,
-        }
-    }
-
-    pub fn channel_count(&self) -> u16 {
-        PLAYBACK_LAYOUTS
-            .iter()
-            .find(|(_, name)| *name == self.layout)
-            .map(|(count, _)| *count)
-            .or_else(|| self.layout.strip_suffix('c')?.parse().ok())
-            .unwrap_or(2)
-    }
-}
-
 /// A block of filtered audio.
 pub struct AudioFrame {
     frame: Frame,
@@ -246,6 +194,18 @@ struct ActiveFilter {
 }
 
 impl ActiveFilter {
+    /// The next output frame, if there is one; `scratch` is used to receive it.
+    fn pull(&mut self, scratch: &mut Frame) -> Result<Option<AudioFrame>, MediaError> {
+        if self.graph.pull(scratch)? != Received::Output {
+            return Ok(None);
+        }
+        let frame = mem::replace(scratch, Frame::new()?);
+        let pts = frame
+            .filtered_pts()
+            .map(|pts| self.media_time(pts.rescale(self.output_timebase, Timebase::MICROS)));
+        Ok(Some(AudioFrame { frame, pts }))
+    }
+
     /// Converts an output timestamp back to media time, undoing `atempo`'s stretch.
     fn media_time(&self, output: Ticks) -> Ticks {
         match self.origin {
@@ -266,6 +226,8 @@ pub struct AudioDecoder {
     /// Replace the effects' gain and EQ when set.
     levels: Vec<LevelSpan>,
     filter: Option<ActiveFilter>,
+    /// The graph from before the stream changed format, giving out what it still held.
+    retiring: Option<ActiveFilter>,
     filter_drained: bool,
     decoded: Frame,
     filtered: Frame,
@@ -279,12 +241,13 @@ impl AudioDecoder {
         effects: AudioEffects,
     ) -> Result<AudioDecoder, MediaError> {
         Ok(AudioDecoder {
-            codec: CodecContext::decoder(&params, None)?,
+            codec: CodecContext::decoder(&params, DecoderThreads::One)?,
             params,
             target,
             effects,
             levels: Vec::new(),
             filter: None,
+            retiring: None,
             filter_drained: false,
             decoded: Frame::new()?,
             filtered: Frame::new()?,
@@ -331,14 +294,16 @@ impl AudioDecoder {
 
     pub fn receive(&mut self) -> Result<Option<AudioFrame>, MediaError> {
         loop {
+            if let Some(retiring) = &mut self.retiring {
+                if let Some(frame) = retiring.pull(&mut self.filtered)? {
+                    return Ok(Some(frame));
+                }
+                self.retiring = None;
+            }
             if let Some(filter) = &mut self.filter
-                && filter.graph.pull(&mut self.filtered)? == Received::Output
+                && let Some(frame) = filter.pull(&mut self.filtered)?
             {
-                let frame = mem::replace(&mut self.filtered, Frame::new()?);
-                let pts = frame.filtered_pts().map(|pts| {
-                    filter.media_time(pts.rescale(filter.output_timebase, Timebase::MICROS))
-                });
-                return Ok(Some(AudioFrame { frame, pts }));
+                return Ok(Some(frame));
             }
             match self.codec.receive_frame(&mut self.decoded) {
                 Ok(Received::Output) => {
@@ -365,6 +330,7 @@ impl AudioDecoder {
     pub fn flush(&mut self) {
         self.codec.flush();
         self.filter = None;
+        self.retiring = None;
         self.filter_drained = false;
     }
 
@@ -375,7 +341,15 @@ impl AudioDecoder {
             self.decoded.channel_layout_description(),
         );
         if self.filter.as_ref().is_none_or(|f| f.key != key) {
-            self.filter = Some(self.build_filter(key)?);
+            let filter = self.build_filter(key)?;
+            if let Some(mut old) = self.filter.replace(filter)
+                // The last samples rarely fill a frame, and encoders take a short one only at
+                // the very end.
+                && self.target.frame_size.is_none()
+                && old.graph.push(None).is_ok()
+            {
+                self.retiring = Some(old);
+            }
         }
         let timebase = self.params.timebase();
         match &mut self.filter {
@@ -416,6 +390,10 @@ impl AudioDecoder {
         }
         // Spans are timed on the source, so they go before `atempo` restamps the frames.
         description.push_str(&span_filters(&self.levels));
+        if self.effects.speed != Speed::NORMAL {
+            // `atempo` closes up gaps in the source, and what follows would play early.
+            description.push_str("aresample=async=1,");
+        }
         description.push_str(&self.effects.speed.atempo_chain());
         description.push_str(&self.effects.equalizer.filters(""));
         if self.effects.sound == Sound::Muted {
@@ -452,16 +430,6 @@ impl AudioDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn playback_layouts_have_the_device_channel_count() {
-        for channels in 1..=16 {
-            assert_eq!(
-                AudioTarget::playback(48_000, channels).channel_count(),
-                channels
-            );
-        }
-    }
 
     #[test]
     fn speed_conversions_are_inverse_at_any_speed() {

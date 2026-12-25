@@ -7,6 +7,7 @@ use crossbeam::channel::{self, Receiver, Sender};
 use cut::{StreamIndex, Ticks};
 use media::{AudioEdits, Speed, Subtitle, VideoFrame, VideoOptions};
 
+use crate::continuity::{Jump, file_time};
 use crate::messages::{AudioSelection, Command, DecodedVideo, Event, Opened, Shared};
 use crate::reader::{self, ReaderSetup};
 use crate::subtitle_list::SubtitleList;
@@ -62,6 +63,8 @@ pub struct Player {
     queue: FrameQueue<VideoFrame>,
     clock: Clock,
     generation: Generation,
+    /// Where the file's timestamps jump, since the last seek.
+    jumps: Vec<Jump>,
     playing: bool,
     waiting_for_media: bool,
     ended: bool,
@@ -120,6 +123,7 @@ impl Player {
             queue: FrameQueue::new(),
             clock,
             generation: Generation::default(),
+            jumps: Vec::new(),
             playing: options.autoplay,
             waiting_for_media: true,
             ended: false,
@@ -164,8 +168,15 @@ impl Player {
         self.opened()?.info.duration
     }
 
+    /// The playback position in the file, in microseconds from its start.
     pub fn position(&self) -> Ticks {
-        self.clock.position()
+        file_time(&self.jumps, self.clock.position())
+    }
+
+    /// The position of the frame on screen.
+    pub fn frame_position(&self) -> Option<Ticks> {
+        let frame = self.queue.current()?;
+        Some(file_time(&self.jumps, frame.pts))
     }
 
     pub fn current_frame(&self) -> Option<&VideoFrame> {
@@ -248,9 +259,7 @@ impl Player {
         }
         if self.playing {
             self.clock.play(now);
-            if let Some(audio) = &self.audio {
-                audio.set_paused(false);
-            }
+            self.set_audio_paused(false);
         }
     }
 
@@ -264,7 +273,7 @@ impl Player {
         self.queued_steps_back = remaining;
     }
 
-    fn has_video(&self) -> bool {
+    pub fn has_video(&self) -> bool {
         self.opened().is_some_and(|o| o.video.is_some())
     }
 
@@ -304,17 +313,20 @@ impl Player {
         self.playing = true;
         if !self.waiting_for_media {
             self.clock.play(now);
-            if let Some(audio) = &self.audio {
-                audio.set_paused(false);
-            }
+            self.set_audio_paused(false);
         }
     }
 
     pub fn pause(&mut self) {
         self.playing = false;
         self.clock.pause();
+        self.set_audio_paused(true);
+    }
+
+    fn set_audio_paused(&self, paused: bool) {
         if let Some(audio) = &self.audio {
-            audio.set_paused(true);
+            audio.set_paused(paused);
+            self.shared.notify();
         }
     }
 
@@ -338,6 +350,7 @@ impl Player {
         self.shared.set_generation(self.generation);
         self.shared.audio_anchor.store(None);
         self.queue.reset(self.generation);
+        self.jumps.clear();
         self.subtitles.clear();
         self.video_ended = false;
         self.audio_ended = false;
@@ -388,10 +401,10 @@ impl Player {
             return;
         }
         // During another seek the picture on screen is from before it; step from its target.
-        let current = match self.queue.current() {
-            Some(frame) if !self.waiting_for_media => frame.pts,
-            _ => self.position(),
-        };
+        let current = self
+            .frame_position()
+            .filter(|_| !self.waiting_for_media)
+            .unwrap_or(self.position());
         if current > Ticks::ZERO {
             self.seek_at(now, current - Ticks(1), SeekMode::Exact);
             self.stepping_back = true;
@@ -445,7 +458,7 @@ impl Player {
 
     /// The subtitle to show at the current position.
     pub fn active_subtitle(&self) -> Option<&Subtitle> {
-        self.subtitles.active(self.position())
+        self.subtitles.active(self.clock.position())
     }
 }
 

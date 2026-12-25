@@ -5,9 +5,25 @@ use serde::{Deserialize, Serialize};
 
 /// A positive rational timebase: one tick lasts `num / den` seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "Unchecked")]
 pub struct Timebase {
     num: u32,
     den: u32,
+}
+
+/// A timebase as read from a file, which may be damaged.
+#[derive(Deserialize)]
+struct Unchecked {
+    num: i64,
+    den: i64,
+}
+
+impl TryFrom<Unchecked> for Timebase {
+    type Error = &'static str;
+
+    fn try_from(read: Unchecked) -> Result<Timebase, Self::Error> {
+        Timebase::new(read.num, read.den).ok_or("a timebase must be positive")
+    }
 }
 
 impl Timebase {
